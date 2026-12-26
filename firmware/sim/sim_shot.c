@@ -893,6 +893,19 @@ int sim_shot_run(const char *out_dir)
     run(7000);
     shot("19_home_bad");
     CHECK(find_label("很差", 0) != NULL);
+    /* 点质量环 → 最差那一项的趋势 */
+    ui_backend_get_status(&st);
+    am_metric_t worst = AM_M_COUNT, shown;
+    int range_idx;
+    am_level_overall(&st.app.values, &worst);
+    tap(UI_RAIL_W + UI_PAD + 200, H / 2);
+    run(800);
+    CHECK(am_ui_current_page() == AM_UI_PAGE_TREND);
+    ui_trend_current(&shown, &range_idx);
+    CHECK(shown == worst);
+    shot("19_trend_worst");
+    CHECK(tap_label("首页", 0));
+    run(700);
     sim_backend_set_air(0);
     CHECK(tap_label("设备", 0));
     run(9000);

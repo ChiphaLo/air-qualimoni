@@ -5,6 +5,7 @@
 
 #define N_CHIPS 9
 #define N_RANGES 3
+#define N_XTICK 4 /* 横轴左端起的刻度数，右端固定是"现在" */
 #define MAX_POINTS 96
 /* 版面：左列指标，右边上方数值与时间范围、中间图表、下方统计 */
 #define CHIP_W 168
@@ -40,7 +41,8 @@ static struct {
     ui_num_t num;
     ui_color_t tag_col;
     lv_obj_t *seg;
-    lv_obj_t *chart, *empty, *y_max, *y_min, *x_start;
+    lv_obj_t *chart, *empty, *y_max, *y_min, *x_tick[N_XTICK];
+    float y0, y1; /* 纵轴两端，画分级线用 */
     lv_chart_series_t *ser;
     lv_chart_cursor_t *cursor;
     lv_obj_t *tip, *tip_lbl;
@@ -93,7 +95,7 @@ static void tip_show(int idx)
         unsigned ago = (unsigned)((uint32_t)(t.n - best) * t.bucket_s / 60u);
         snprintf(when, sizeof(when), "%u 分钟前", ago);
     }
-    snprintf(buf, sizeof(buf), "%s   %s %s", when, val, info->unit);
+    snprintf(buf, sizeof(buf), "%s   %s %s   %s", when, val, info->unit, ui_level_text(am_level_of(t.metric, t.data[best])));
     ui_set_text(t.tip_lbl, buf);
 
     lv_chart_set_cursor_point(t.chart, t.cursor, t.ser, (uint32_t)best);
@@ -135,6 +137,69 @@ static void chart_touch_cb(lv_event_t *e)
     }
 }
 
+/* ── 分级线与舒适区间 ──
+ * 画在折线下面。分级线是虚线，颜色和右端的字是越过这条线之后的等级 */
+static void bounds_draw_cb(lv_event_t *e)
+{
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_obj_get_content_coords(t.chart, &a);
+    const int32_t h = lv_area_get_height(&a) - 1;
+    const float span = t.y1 - t.y0;
+    if (span <= 0.f) {
+        return;
+    }
+    float b[3], lo, hi;
+    if (am_level_comfort(t.metric, &lo, &hi)) {
+        lo = lo < t.y0 ? t.y0 : lo;
+        hi = hi > t.y1 ? t.y1 : hi;
+        if (lo < hi) {
+            lv_draw_rect_dsc_t d;
+            lv_draw_rect_dsc_init(&d);
+            d.bg_color = UI_C_GOOD;
+            d.bg_opa = 22;
+            lv_area_t r = {a.x1, a.y2 - (int32_t)((hi - t.y0) / span * (float)h), a.x2,
+                           a.y2 - (int32_t)((lo - t.y0) / span * (float)h)};
+            lv_draw_rect(layer, &d, &r);
+        }
+        return;
+    }
+    if (!am_level_bounds(t.metric, b)) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (b[i] <= t.y0 || b[i] >= t.y1) {
+            continue;
+        }
+        const am_level_t lvl = (am_level_t)(AM_LVL_FAIR + i);
+        const int32_t y = a.y2 - (int32_t)((b[i] - t.y0) / span * (float)h);
+        lv_draw_line_dsc_t d;
+        lv_draw_line_dsc_init(&d);
+        d.color = ui_level_color(lvl);
+        d.width = 2;
+        d.opa = LV_OPA_70;
+        d.dash_width = 10;
+        d.dash_gap = 10;
+        d.p1.x = a.x1;
+        d.p2.x = a.x2;
+        d.p1.y = d.p2.y = y;
+        lv_draw_line(layer, &d);
+        lv_draw_label_dsc_t l;
+        lv_draw_label_dsc_init(&l);
+        l.font = &am_font_22;
+        l.color = UI_C_MUTED;
+        l.align = LV_TEXT_ALIGN_RIGHT;
+        l.text = ui_level_text(lvl);
+        const int32_t lh = lv_font_get_line_height(&am_font_22);
+        lv_area_t r = {a.x2 - 80, y - lh - 2, a.x2 - 4, y - 3};
+        if (r.y1 < a.y1) { /* 离顶边太近就写在线下面 */
+            r.y1 = y + 3;
+            r.y2 = r.y1 + lh;
+        }
+        lv_draw_label(layer, &l, &r);
+    }
+}
+
 /* ── 数据 ── */
 static void line_opa_exec(void *chart, int32_t v)
 {
@@ -150,7 +215,7 @@ static void reload(const ui_status_t *st, bool animate)
     t.t_start = (st->app.epoch / t.bucket_s + 1u) * t.bucket_s - s_range[t.range].span_s;
     int filled = ui_backend_get_series(t.metric, s_range[t.range].span_s, t.data, t.n);
 
-    float lo = 0.f, hi = 0.f, sum = 0.f;
+    float lo = 0.f, hi = 0.f;
     int cnt = 0;
     for (int i = 0; i < t.n; i++) {
         float v = t.data[i];
@@ -159,17 +224,18 @@ static void reload(const ui_status_t *st, bool animate)
         }
         lo = (cnt == 0 || v < lo) ? v : lo;
         hi = (cnt == 0 || v > hi) ? v : hi;
-        sum += v;
         cnt++;
     }
 
     char buf[16];
-    if (cnt > 0 && filled > 0) {
-        ui_fmt_value(buf, sizeof(buf), lo, info->decimals);
+    am_stats_t s; /* 最低、最高取自逐条记录：曲线每段是平均，24 小时一段 15 分钟，会漏掉短时的尖峰 */
+    ui_backend_get_stats(t.metric, s_range[t.range].span_s, t.n, &s);
+    if (cnt > 0 && filled > 0 && s.n > 0) {
+        ui_fmt_value(buf, sizeof(buf), s.min, info->decimals);
         ui_set_text(t.stat[0], buf);
-        ui_fmt_value(buf, sizeof(buf), sum / (float)cnt, info->decimals);
+        ui_fmt_value(buf, sizeof(buf), s.avg, info->decimals);
         ui_set_text(t.stat[1], buf);
-        ui_fmt_value(buf, sizeof(buf), hi, info->decimals);
+        ui_fmt_value(buf, sizeof(buf), s.max, info->decimals);
         ui_set_text(t.stat[2], buf);
         lv_obj_add_flag(t.empty, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -194,6 +260,8 @@ static void reload(const ui_status_t *st, bool animate)
     float unit = 1.f / (float)t.scale;
     y0 = floorf(y0 / unit) * unit;
     float y1 = ceilf((y0 + want) / unit) * unit;
+    t.y0 = y0;
+    t.y1 = y1;
     lv_chart_set_point_count(t.chart, (uint32_t)t.n);
     lv_chart_set_axis_range(t.chart, LV_CHART_AXIS_PRIMARY_Y, to_chart(y0), to_chart(y1));
     for (int i = 0; i < t.n; i++) {
@@ -205,7 +273,15 @@ static void reload(const ui_status_t *st, bool animate)
     ui_set_text(t.y_max, buf);
     ui_fmt_value(buf, sizeof(buf), y0, info->decimals);
     ui_set_text(t.y_min, buf);
-    ui_set_text(t.x_start, s_range[t.range].start);
+    /* 对过时就标钟点，没对时只在左端写"多久以前" */
+    for (int i = 0; i < N_XTICK; i++) {
+        if (t.synced) {
+            ui_fmt_clock(buf, sizeof(buf), t.t_start + s_range[t.range].span_s / N_XTICK * (uint32_t)i, ui_cfg()->tz_min);
+            ui_set_text(t.x_tick[i], buf);
+        } else {
+            ui_set_text(t.x_tick[i], i == 0 ? s_range[t.range].start : "");
+        }
+    }
 
     tip_hide_cb(t.tip_timer);
     if (animate) {
@@ -363,13 +439,16 @@ void ui_trend_create(lv_obj_t *page)
     /* 在图上横向拖动是移动游标；竖向拖动仍然翻页 */
     lv_obj_add_flag(t.chart, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(t.chart, chart_touch_cb, LV_EVENT_ALL, NULL);
+    lv_obj_add_event_cb(t.chart, bounds_draw_cb, LV_EVENT_DRAW_MAIN_BEGIN, NULL);
 
     t.y_max = ui_label(card, &am_font_22, UI_C_MUTED, "");
     lv_obj_set_pos(t.y_max, 0, TIP_H + 4);
     t.y_min = ui_label(card, &am_font_22, UI_C_MUTED, "");
     lv_obj_set_pos(t.y_min, 0, TIP_H + CHART_H - 34);
-    t.x_start = ui_label(card, &am_font_22, UI_C_MUTED, "");
-    lv_obj_align(t.x_start, LV_ALIGN_BOTTOM_LEFT, 0, 4);
+    for (int i = 0; i < N_XTICK; i++) {
+        t.x_tick[i] = ui_label(card, &am_font_22, UI_C_MUTED, "");
+        lv_obj_align(t.x_tick[i], LV_ALIGN_BOTTOM_LEFT, i * (MAIN_W - 2 * UI_PAD) / N_XTICK, 4);
+    }
     lv_obj_align(ui_label(card, &am_font_22, UI_C_MUTED, "现在"), LV_ALIGN_BOTTOM_RIGHT, 0, 4);
     t.empty = ui_label(card, &am_font_28, UI_C_DIM, "暂无数据");
     lv_obj_align(t.empty, LV_ALIGN_CENTER, 0, 0);

@@ -1,4 +1,7 @@
-/* 首页：左边综合空气质量环，右边 2×3 六张指标卡片。点卡片进入该指标的趋势。 */
+/* 首页：左边综合空气质量环，右边 2×3 六张指标卡片，卡片中间是最近 1 小时的走势。
+ * 点卡片进入该指标的趋势；点质量环进入最差那一项的趋势。 */
+#include <math.h>
+
 #include "ui_internal.h"
 
 #define N_CARDS 6
@@ -8,6 +11,12 @@
 #define GRID_X (UI_PAD + HERO_W + UI_GAP)
 #define CARD_W ((UI_PAGE_W - GRID_X - UI_PAD - UI_GAP) / 2)
 #define CARD_H ((HERO_H - 2 * UI_GAP) / 3)
+/* 小走势图：最近 1 小时，每 2 分钟一个点，夹在名称和数值之间 */
+#define SPARK_SPAN_S 3600
+#define SPARK_N 30
+#define SPARK_H 46
+#define SPARK_Y 44
+#define SPARK_SCALE 100
 
 static const am_metric_t s_card_metric[N_CARDS] = {AM_M_PM25, AM_M_CO2, AM_M_TEMP, AM_M_RH, AM_M_VOC, AM_M_NOX};
 
@@ -15,8 +24,12 @@ static struct {
     lv_obj_t *arc, *lvl, *hint;
     ui_color_t arc_col, lvl_col;
     int arc_target;
+    am_metric_t worst;
+    bool spark_ready;
+    uint32_t spark_minute, spark_count;
     struct {
-        lv_obj_t *dot;
+        lv_obj_t *dot, *lvl, *spark;
+        lv_chart_series_t *ser;
         ui_num_t num;
         ui_color_t col;
     } card[N_CARDS];
@@ -32,12 +45,76 @@ static void card_click_cb(lv_event_t *e)
     am_ui_show_trend((am_metric_t)(intptr_t)lv_event_get_user_data(e), -1, true);
 }
 
+static void hero_click_cb(lv_event_t *e)
+{
+    (void)e;
+    am_ui_show_trend(h.worst < AM_M_COUNT ? h.worst : AM_M_PM25, -1, true);
+}
+
+static void spark_create(int i, lv_obj_t *card)
+{
+    lv_obj_t *c = lv_chart_create(card);
+    lv_obj_remove_style_all(c);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE); /* 点在图上也算点卡片 */
+    lv_obj_set_size(c, CARD_W - 2 * UI_PAD - 8, SPARK_H);
+    lv_obj_set_pos(c, 4, SPARK_Y);
+    lv_chart_set_type(c, LV_CHART_TYPE_LINE);
+    lv_chart_set_div_line_count(c, 0, 0);
+    lv_chart_set_point_count(c, SPARK_N);
+    lv_obj_set_style_line_width(c, 3, LV_PART_ITEMS);
+    lv_obj_set_style_line_rounded(c, true, LV_PART_ITEMS);
+    h.card[i].spark = c;
+    h.card[i].ser = lv_chart_add_series(c, UI_C_ACCENT, LV_CHART_AXIS_PRIMARY_Y);
+    lv_chart_set_all_values(c, h.card[i].ser, LV_CHART_POINT_NONE);
+}
+
+/* 每分钟或有新记录时重画一次。纵轴跨度不小于该指标的最小跨度，和趋势页一样，平稳时就是一条平线 */
+static void spark_update(const ui_status_t *st)
+{
+    uint32_t minute = st->app.epoch / 60u;
+    if (h.spark_ready && minute == h.spark_minute && (h.spark_count > 0) == (st->app.hist_count > 0)) {
+        return;
+    }
+    h.spark_ready = true;
+    h.spark_minute = minute;
+    h.spark_count = st->app.hist_count;
+    for (int i = 0; i < N_CARDS; i++) {
+        const am_metric_info_t *info = am_metric_info(s_card_metric[i]);
+        float v[SPARK_N], lo = 0.f, hi = 0.f;
+        int n = 0;
+        if (ui_backend_get_series(s_card_metric[i], SPARK_SPAN_S, v, SPARK_N) <= 0) {
+            lv_chart_set_all_values(h.card[i].spark, h.card[i].ser, LV_CHART_POINT_NONE);
+            continue;
+        }
+        for (int k = 0; k < SPARK_N; k++) {
+            if (!isnan(v[k])) {
+                lo = (n == 0 || v[k] < lo) ? v[k] : lo;
+                hi = (n == 0 || v[k] > hi) ? v[k] : hi;
+                n++;
+            }
+        }
+        float span = hi - lo < info->axis_span ? info->axis_span : hi - lo;
+        float y0 = (hi + lo - span) * 0.5f;
+        lv_chart_set_axis_range(h.card[i].spark, LV_CHART_AXIS_PRIMARY_Y, (int32_t)(y0 * SPARK_SCALE),
+                                (int32_t)((y0 + span) * SPARK_SCALE));
+        for (int k = 0; k < SPARK_N; k++) {
+            lv_chart_set_series_value_by_id(h.card[i].spark, h.card[i].ser, (uint32_t)k,
+                                            isnan(v[k]) ? LV_CHART_POINT_NONE : (int32_t)(v[k] * SPARK_SCALE));
+        }
+        lv_chart_refresh(h.card[i].spark);
+    }
+}
+
 void ui_home_create(lv_obj_t *page)
 {
     /* 质量环 */
     lv_obj_t *hero = ui_card(page);
     lv_obj_set_size(hero, HERO_W, HERO_H);
     lv_obj_set_pos(hero, UI_PAD, UI_PAD);
+    ui_make_pressable(hero);
+    lv_obj_add_event_cb(hero, hero_click_cb, LV_EVENT_CLICKED, NULL);
+    h.worst = AM_M_COUNT;
+    h.spark_ready = false;
     h.arc = lv_arc_create(hero);
     lv_obj_set_size(h.arc, ARC_D, ARC_D);
     lv_obj_align(h.arc, LV_ALIGN_CENTER, 0, 10);
@@ -80,6 +157,9 @@ void ui_home_create(lv_obj_t *page)
         lv_obj_set_style_bg_opa(h.card[i].dot, LV_OPA_COVER, 0);
         lv_obj_align(h.card[i].dot, LV_ALIGN_TOP_RIGHT, -4, 10);
         ui_color_init(&h.card[i].col, h.card[i].dot, ui_apply_bg);
+        h.card[i].lvl = ui_label(c, &am_font_22, UI_C_MUTED, ""); /* 等级不只靠颜色区分 */
+        lv_obj_align(h.card[i].lvl, LV_ALIGN_TOP_RIGHT, -30, 3);
+        spark_create(i, c);
 
         lv_obj_t *row = ui_box(c);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -99,6 +179,7 @@ void ui_home_update(const ui_status_t *st)
     am_metric_t worst = AM_M_COUNT;
     am_level_t lvl = am_level_overall(v, &worst);
     int score = am_score_overall(v);
+    h.worst = worst;
     if (score < 0) {
         score = 0;
     }
@@ -145,5 +226,7 @@ void ui_home_update(const ui_status_t *st)
         bool ok = (v->valid & AM_BIT(m)) != 0;
         ui_num_set(&h.card[i].num, v->v[m], ok);
         ui_color_set(&h.card[i].col, ui_level_color(ok ? am_level_of(m, v->v[m]) : AM_LVL_UNKNOWN));
+        ui_set_text(h.card[i].lvl, ok ? ui_level_text(am_level_of(m, v->v[m])) : "");
     }
+    spark_update(st);
 }
