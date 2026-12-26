@@ -75,6 +75,28 @@ am_level_t am_level_of(am_metric_t m, float v)
     return AM_LVL_BAD;
 }
 
+bool am_level_bounds(am_metric_t m, float b[3])
+{
+    if (m < 0 || m >= AM_M_COUNT || is_band_metric(m)) {
+        return false;
+    }
+    b[0] = s_thresh[m].b1;
+    b[1] = s_thresh[m].b2;
+    b[2] = s_thresh[m].b3;
+    return true;
+}
+
+bool am_level_comfort(am_metric_t m, float *lo, float *hi)
+{
+    if (!is_band_metric(m)) {
+        return false;
+    }
+    const am_band_t *b = (m == AM_M_TEMP) ? &s_band_temp : &s_band_rh;
+    *lo = b->good_lo;
+    *hi = b->good_hi;
+    return true;
+}
+
 static float lerp_score(float v, float lo, float hi, float s_lo, float s_hi)
 {
     if (hi <= lo) {

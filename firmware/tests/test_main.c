@@ -868,6 +868,33 @@ static void test_history_ring_and_series(void)
     CHECK_NEAR(s[2], 450.f, 1e-3f);
     /* 没有这个量的数据 */
     CHECK(am_history_series(&h, AM_M_PM25, 6360, 360, s, 6) == 0);
+
+    /* 逐条统计：段均值会把尖峰摊平（上面最后一段是 450），这里必须给出真正的最高值 */
+    am_stats_t st;
+    am_history_stats(&h, AM_M_CO2, 6360, 360, &st);
+    CHECK(st.n == 4);
+    CHECK_NEAR(st.min, 200.f, 1e-3f);
+    CHECK_NEAR(st.max, 500.f, 1e-3f);
+    CHECK_NEAR(st.avg, 350.f, 1e-3f);
+    am_history_stats(&h, AM_M_CO2, 6300, 120, &st); /* 右端不含 6300 这一条，与曲线的分段一致 */
+    CHECK(st.n == 2 && st.max == 400.f);
+    am_history_stats(&h, AM_M_PM25, 6360, 360, &st);
+    CHECK(st.n == 0);
+
+    /* 画图用的分级线与分级函数一致 */
+    for (int m = 0; m < AM_M_COUNT; m++) {
+        float b[3], lo, hi;
+        CHECK(am_level_bounds((am_metric_t)m, b) != am_level_comfort((am_metric_t)m, &lo, &hi));
+        if (am_level_bounds((am_metric_t)m, b)) {
+            for (int i = 0; i < 3; i++) {
+                CHECK(am_level_of((am_metric_t)m, b[i]) == (am_level_t)(AM_LVL_FAIR + i));
+                CHECK(am_level_of((am_metric_t)m, b[i] - 0.01f) == (am_level_t)(AM_LVL_GOOD + i));
+            }
+        } else {
+            CHECK(am_level_of((am_metric_t)m, lo) == AM_LVL_GOOD && am_level_of((am_metric_t)m, hi) == AM_LVL_GOOD);
+            CHECK(am_level_of((am_metric_t)m, lo - 0.1f) != AM_LVL_GOOD && am_level_of((am_metric_t)m, hi + 0.1f) != AM_LVL_GOOD);
+        }
+    }
 }
 
 static void test_history_time_fix(void)

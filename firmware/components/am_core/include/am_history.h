@@ -50,6 +50,13 @@ int am_history_read_after(const am_history_t *h, uint32_t after_ts, am_record_t 
  * 返回有数据的段数。 */
 int am_history_series(const am_history_t *h, am_metric_t m, uint32_t t_end, uint32_t span_s, float *out, int n);
 
+typedef struct {
+    float min, max, avg;
+    uint32_t n; /* 有值的记录数；为 0 时其余字段无意义 */
+} am_stats_t;
+/* (t_end - span_s, t_end] 里逐条记录的最低、最高、平均。曲线每段是平均值，从曲线上取最高会漏掉短时的尖峰 */
+void am_history_stats(const am_history_t *h, am_metric_t m, uint32_t t_end, uint32_t span_s, am_stats_t *out);
+
 #ifdef __cplusplus
 }
 #endif

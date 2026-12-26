@@ -76,6 +76,8 @@ void am_app_get_status(am_app_t *a, am_app_status_t *out);
 
 /* 取最近 span_s 秒的曲线，均分为 n 段；没有数据的段为 NaN。返回有数据的段数。 */
 int am_app_series(am_app_t *a, am_metric_t m, uint32_t span_s, float *out, int n);
+/* 与 am_app_series 同一时间段（n 相同）的逐条统计 */
+void am_app_stats(am_app_t *a, am_metric_t m, uint32_t span_s, int n, am_stats_t *out);
 
 /* 上传用：取 ts > after_ts 的记录。有存储卡时从卡里读（含断网期间的积压），否则从内存读。 */
 int am_app_fetch_after(am_app_t *a, uint32_t after_ts, am_record_t *out, int max);
