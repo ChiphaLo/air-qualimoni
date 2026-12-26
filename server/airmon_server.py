@@ -10,9 +10,10 @@
 接口：
     POST /api/v1/ingest            设备上传（Bearer 令牌）
     GET  /api/v1/devices           设备列表与各自最新一条记录
-    GET  /api/v1/series            按时间段聚合的曲线：device, from, to（Unix 秒）, points
-    GET  /api/v1/summary           时间段汇总：各项统计与分级占比、每日、每小时、相关性、超标时段；device, from, to, tz
-    GET  /api/v1/export.csv        导出原始记录：device, from, to
+    GET  /api/v1/series            按时间段聚合的曲线：device, from, to（Unix 秒）, points, tz
+    GET  /api/v1/summary           时间段汇总：各项统计与分级占比、与前期对比、走势、分布、日内规律、相关性、
+                                   超标 / 反常时段、换气估算；device, from, to, tz
+    GET  /api/v1/export.csv        导出记录：device, from, to；step=3600 / 86400 导出每小时 / 每日平均（配合 tz）
     POST /api/v1/devices/<id>      改设备显示名称：{"name": "客厅"}
     GET  /api/v1/update            服务器自身的版本与更新状态；check=1 立即向 GitHub 查一次
     POST /api/v1/update            更新服务器（设了网页密码时凭网页登录，否则要 Bearer 令牌）
@@ -39,6 +40,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlsplit
 
+import airmon_analysis as an
 import airmon_update
 
 VERSION = "0.5.0"
@@ -62,7 +64,17 @@ OVERALL = ("pm25", "pm10", "co2", "voc", "nox")         # 综合分级取这几�
 EPISODE_METRICS = ("pm25", "pm10", "co2", "voc", "nox")  # 统计"较差"及以上的连续时段
 CORR_METRICS = ("pm25", "pm10", "co2", "t", "rh", "voc", "nox")
 EPISODE_GAP_S = 180        # 两条超标记录相隔不超过这么久，算同一段
+EPISODE_HOLD = 0.9         # 超标后回落到阈值的九成以下才算结束，免得在阈值上下抖动时碎成很多段……
+EPISODE_HOLD_S = 1800      # ……但一直停在九成到阈值之间超过这么久，也算结束
 MAX_EPISODES = 20
+# 反常时段：与平时同一时刻比。数值是这项指标有意义的最小起伏，超出平时 4 倍起伏才算
+ANOMALY_FLOOR = {"pm25": 5.0, "co2": 60.0, "t": 0.6, "rh": 3.0, "voc": 20.0, "nox": 4.0}
+BASE_DAYS = 28             # 往前多取这么多天当"平时"
+VENT_STEP_S = 300
+VENT_MAX_SPAN_S = 31 * 86400  # 换气估算要读原始记录，只看时间段里最近一个月
+LAG_HOURS = 62 * 24        # 错开几小时的相关性，只用最近两个月
+TREND_MIN_COVER = 0.75     # 有四分之三以上数据的日子才拿来算走势，只有半天的平均不能和整天的比
+PREV_MIN_COVER = 0.5       # 前期数据不到本期的一半就不对比
 HEAT_MAX_SPAN_S = 62 * 86400  # 逐小时数据只在两个月以内给
 TZ_MAX_MIN = 14 * 60
 SUMMARY_CACHE = 32
@@ -109,6 +121,36 @@ CREATE TABLE IF NOT EXISTS records (
     PRIMARY KEY (device, ts)
 ) WITHOUT ROWID;
 """
+
+# ── 预聚合 ──
+# records 每 15 分钟聚成一行放进 rollup，每个 UTC 日的数值分布放进 histo；汇总和长时间段的曲线从这两张表算，
+# 只有头尾不满一格的部分读原始记录。取 15 分钟是因为所有时区的零点都落在 15 分钟的整数倍上。
+# records 一有改动，触发器就把那一格记进 dirty_*，用到时再重算；补传的旧数据、清理旧记录、直接改库都不会算错。
+# 触发器存在库里，退回旧版服务器后写入的数据也照样被记下。
+SLOT_S = 900
+DAY_S = 86400
+REBUILD_SLOTS = 14 * 96    # 每个事务最多重算这么多格，免得长时间占着写锁、耽误设备上传
+REBUILD_DAYS = 7
+BIN_W = {"pm1": 0.1, "pm25": 0.1, "pm4": 0.1, "pm10": 0.1, "co2": 1.0, "t": 0.1, "rh": 0.1, "voc": 1.0, "nox": 1.0}
+SLOT_COLS = ["n", "dur"] + ["o%d" % k for k in range(5)] + [
+    "%s_%s" % (m, c) for m in METRICS for c in ("n", "w", "s", "q", "lo", "hi", "l1", "l2", "l3", "l4")]
+
+ROLLUP_SCHEMA = """
+CREATE TABLE IF NOT EXISTS rollup (device TEXT NOT NULL, slot INTEGER NOT NULL, %s,
+    PRIMARY KEY (device, slot)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS histo (device TEXT NOT NULL, day INTEGER NOT NULL, m INTEGER NOT NULL, bin INTEGER NOT NULL,
+    w INTEGER NOT NULL, PRIMARY KEY (device, day, m, bin)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS dirty_slot (device TEXT NOT NULL, slot INTEGER NOT NULL, PRIMARY KEY (device, slot)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS dirty_day (device TEXT NOT NULL, day INTEGER NOT NULL, PRIMARY KEY (device, day)) WITHOUT ROWID;
+""" % ", ".join(SLOT_COLS) + "".join("""
+CREATE TRIGGER IF NOT EXISTS records_%s AFTER %s ON records BEGIN%s
+END;
+""" % (ev[:3], ev.upper(), "".join("""
+    INSERT INTO dirty_%s SELECT %s.device, %s.ts/%d WHERE NOT EXISTS
+        (SELECT 1 FROM dirty_%s WHERE device=%s.device AND %s=%s.ts/%d);""" % (t, r, r, size, t, r, t, r, size)
+    for r in rows for t, size in (("slot", SLOT_S), ("day", DAY_S))))
+    for ev, rows in (("insert", ("NEW",)), ("update", ("OLD", "NEW")), ("delete", ("OLD",))))
+SEEDED = 1                 # PRAGMA user_version：已有的记录都登记进 dirty_* 之后置为 1
 
 log = logging.getLogger("airmon")
 
@@ -203,14 +245,32 @@ def level_of(m, v):
     return 1 if v < b1 else 2 if v < b2 else 3 if v < b3 else 4
 
 
-def _pearson(n, sx, sy, sxy, sxx, syy):
-    if not n or n < 3:
-        return None
-    vx, vy = n * sxx - sx * sx, n * syy - sy * sy
-    if vx <= 1e-12 * n * n or vy <= 1e-12 * n * n:  # 有一项几乎是常数，相关系数没有意义
-        return None
-    r = (n * sxy - sx * sy) / math.sqrt(vx * vy)
-    return round(max(-1.0, min(1.0, r)), 3)
+def _slot_sql(extra=""):
+    """把 records 按 15 分钟聚成 rollup 的列。和、平方和都按记录时长加权；分级、时长的单位是秒"""
+    inner = "ts,dur,%s,%s" % (",".join(METRICS), ",".join("%s AS l_%s" % (_level_sql(m), m) for m in METRICS))
+    worst = "max(%s)" % ",".join("l_" + m for m in OVERALL)
+    out = ["count(*)", "sum(dur)"] + ["sum((%s=%d)*dur)" % (worst, k) for k in range(5)]
+    for m in METRICS:
+        out += [x.format(m=m) for x in ("count({m})", "sum(({m} IS NOT NULL)*dur)", "sum({m}*dur)", "sum({m}*{m}*dur)",
+                                        "min({m})", "max({m})")]
+        out += ["sum((l_%s=%d)*dur)" % (m, k) for k in range(1, 5)]
+    return ("SELECT %sts/%d AS slot,%s FROM (SELECT %s FROM records WHERE device=? AND ts>=? AND ts<?) GROUP BY slot"
+            % (extra, SLOT_S, ",".join(out), inner))
+
+
+def _wavg(m):
+    return "sum({m}_s)/sum({m}_w)".format(m=m)
+
+
+def _runs(xs, gap, most):
+    """把升序的整数并成区间：相距不超过 gap 的归一段，每段不长于 most"""
+    out = []
+    for x in xs:
+        if out and x - out[-1][1] <= gap and x - out[-1][0] < most:
+            out[-1][1] = x
+        else:
+            out.append([x, x])
+    return out
 
 
 class Store:
@@ -224,6 +284,7 @@ class Store:
         with closing(self._connect()) as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
+            c.executescript(ROLLUP_SCHEMA)
             # 旧库没有 dur 列：补上，已有的记录都是一分钟一条
             if "dur" not in [r[1] for r in c.execute("PRAGMA table_info(records)")]:
                 c.execute("ALTER TABLE records ADD COLUMN dur INTEGER NOT NULL DEFAULT %d" % DEFAULT_PERIOD_S)
@@ -233,6 +294,85 @@ class Store:
         c = sqlite3.connect(self.path, timeout=15)
         c.execute("PRAGMA synchronous=NORMAL")
         return c
+
+    def _reader(self):
+        """查询用的连接：每条语句各自提交，不占着旧快照——查询中途会补算预聚合，下一条语句要看得见"""
+        c = sqlite3.connect(self.path, timeout=15, isolation_level=None)
+        c.execute("PRAGMA temp_store=MEMORY")
+        return c
+
+    # ── 预聚合 ──
+    def _seed(self, c):
+        """第一次用这个库：把已有记录所在的格都登记为待算"""
+        if c.execute("PRAGMA user_version").fetchone()[0] >= SEEDED:
+            return
+        with self._write_lock, closing(self._connect()) as c, c:
+            c.execute("INSERT OR IGNORE INTO dirty_slot SELECT DISTINCT device,ts/%d FROM records" % SLOT_S)
+            c.execute("INSERT OR IGNORE INTO dirty_day SELECT DISTINCT device,slot/%d FROM dirty_slot" % (DAY_S // SLOT_S))
+            c.execute("PRAGMA user_version=%d" % SEEDED)
+
+    def _rebuild(self, c, device, slots, days):
+        """重算 [a, b) 两个区间里登记过的格和日。平时只有刚上传的那一格"""
+        self._seed(c)
+        for table, size, (a, b), most in (("slot", SLOT_S, slots, REBUILD_SLOTS), ("day", DAY_S, days, REBUILD_DAYS)):
+            todo = [r[0] for r in c.execute("SELECT {0} FROM dirty_{0} WHERE device=? AND {0}>=? AND {0}<? ORDER BY {0}"
+                                            .format(table), (device, a, b))]
+            for lo, hi in _runs(todo, 4, most):
+                with self._write_lock, closing(self._connect()) as w, w:
+                    rng = (device, lo * size, (hi + 1) * size)
+                    if table == "slot":
+                        w.execute("DELETE FROM rollup WHERE device=? AND slot BETWEEN ? AND ?", (device, lo, hi))
+                        w.execute("INSERT INTO rollup(device,slot,%s) %s" % (",".join(SLOT_COLS), _slot_sql("?,")),
+                                  (device,) + rng)
+                    else:
+                        w.execute("DELETE FROM histo WHERE device=? AND day BETWEEN ? AND ?", (device, lo, hi))
+                        for i, m in enumerate(METRICS):
+                            w.execute("INSERT INTO histo SELECT ?,ts/%d AS d,%d,CAST(round(%s/%r) AS INTEGER) AS b,sum(dur) "
+                                      "FROM records WHERE device=? AND ts>=? AND ts<? AND %s IS NOT NULL GROUP BY d,b"
+                                      % (DAY_S, i, m, BIN_W[m], m), (device,) + rng)
+                    w.execute("DELETE FROM dirty_{0} WHERE device=? AND {0} BETWEEN ? AND ?".format(table),
+                              (device, lo, hi))
+
+    def warm(self):
+        """在后台把积压的格算完。升级后第一次启动时要处理全部历史，之后几乎没有事做"""
+        with closing(self._reader()) as c:
+            self._seed(c)
+            for dev in [r[0] for r in c.execute("SELECT DISTINCT device FROM dirty_slot").fetchall()]:
+                today = int(time.time()) // DAY_S
+                self._rebuild(c, dev, (0, today * DAY_S // SLOT_S), (0, today))
+
+    def _window(self, c, name, device, t0, t1):
+        """建临时表 name：[t0, t1) 里每 15 分钟一行，列同 rollup；头尾不满一格的现算"""
+        a, b = -(-t0 // SLOT_S), t1 // SLOT_S
+        edges = [(t0, t1)] if a >= b else [(t0, a * SLOT_S), (b * SLOT_S, t1)]
+        if a < b:
+            self._rebuild(c, device, (a, b), (0, 0))
+        cols = ",".join(SLOT_COLS)
+        c.execute("CREATE TEMP TABLE %s AS SELECT slot,%s FROM rollup WHERE device=? AND slot>=? AND slot<?" % (name, cols),
+                  (device, a, max(a, b)))
+        for e0, e1 in edges:
+            if e0 < e1:
+                c.execute("INSERT INTO temp.%s %s" % (name, _slot_sql()), (device, e0, e1))
+
+    def _bins(self, c, device, t0, t1):
+        """[t0, t1) 里各项的数值分布：{指标: [(值, 秒数)]}，值按升序。分格宽度就是网页显示的精度"""
+        a, b = -(-t0 // DAY_S), t1 // DAY_S
+        parts = [(t0, t1)] if a >= b else [(t0, a * DAY_S), (b * DAY_S, t1)]
+        acc = [{} for _ in METRICS]
+        if a < b:
+            self._rebuild(c, device, (0, 0), (a, b))
+            for i, k, w in c.execute("SELECT m,bin,sum(w) FROM histo WHERE device=? AND day>=? AND day<? GROUP BY m,bin",
+                                     (device, a, b)):
+                acc[i][k] = w
+        for e0, e1 in parts:
+            if e0 >= e1:
+                continue
+            for i, m in enumerate(METRICS):
+                for k, w in c.execute("SELECT CAST(round(%s/%r) AS INTEGER) AS b,sum(dur) FROM records "
+                                      "WHERE device=? AND ts>=? AND ts<? AND %s IS NOT NULL GROUP BY b"
+                                      % (m, BIN_W[m], m), (device, e0, e1)):
+                    acc[i][k] = acc[i].get(k, 0) + w
+        return {m: [(k * BIN_W[m], w) for k, w in sorted(acc[i].items())] for i, m in enumerate(METRICS)}
 
     def ingest(self, device, fw, rows, ip, now):
         cols = ",".join(METRICS + ("dur",))
@@ -265,7 +405,8 @@ class Store:
         with closing(self._connect()) as c:
             devs = c.execute("SELECT id,name,fw,first_seen,last_seen FROM devices ORDER BY id").fetchall()
             for dev_id, name, fw, first_seen, last_seen in devs:
-                first, count = c.execute("SELECT min(ts),count(*) FROM records WHERE device=?", (dev_id,)).fetchone()
+                first = c.execute("SELECT min(ts) FROM records WHERE device=?", (dev_id,)).fetchone()[0]
+                count = self._count(c, dev_id)
                 row = c.execute("SELECT ts,dur,%s FROM records WHERE device=? ORDER BY ts DESC LIMIT 1" % cols,
                                 (dev_id,)).fetchone()
                 latest = None
@@ -276,26 +417,50 @@ class Store:
                             "first_ts": first, "count": count, "latest": latest})
         return out
 
-    def series(self, device, t0, t1, points):
-        """把 [t0, t1) 分成不多于 points 段，每段给出平均、最低、最高。没有数据的段省略。"""
+    @staticmethod
+    def _count(c, device):
+        """记录条数。数一遍几百万条要好几秒，已经聚合过的格直接取现成的"""
+        if c.execute("PRAGMA user_version").fetchone()[0] < SEEDED:
+            return c.execute("SELECT count(*) FROM records WHERE device=?", (device,)).fetchone()[0]
+        done = c.execute("SELECT coalesce(sum(n),0) FROM rollup r WHERE device=? AND NOT EXISTS "
+                         "(SELECT 1 FROM dirty_slot d WHERE d.device=r.device AND d.slot=r.slot)", (device,)).fetchone()[0]
+        rest = c.execute("SELECT count(*) FROM dirty_slot d CROSS JOIN records r ON r.device=d.device "
+                         "AND r.ts>=d.slot*%d AND r.ts<d.slot*%d+%d WHERE d.device=?" % (SLOT_S, SLOT_S, SLOT_S),
+                         (device,)).fetchone()[0]
+        return done + rest
+
+    def series(self, device, t0, t1, points, tz_s=0):
+        """把 [t0, t1) 分成不多于 points 段，每段给出平均（按记录时长加权）、最低、最高。没有数据的段省略。
+        段的边界按 tz_s 对齐到当地的整点、零点。"""
         raw = (t1 - t0) / float(points)
-        step = next((s for s in STEPS if s >= raw), int(math.ceil(raw / 86400.0)) * 86400)
-        agg = ",".join("avg(%s),min(%s),max(%s)" % (m, m, m) for m in METRICS)
-        tot = ",".join("avg(%s),min(%s),max(%s),count(%s)" % (m, m, m, m) for m in METRICS)
-        with closing(self._connect()) as c:
-            rows = c.execute(
-                "SELECT ts/%d*%d AS b,%s FROM records WHERE device=? AND ts>=? AND ts<? GROUP BY b ORDER BY b"
-                % (step, step, agg), (device, t0, t1)).fetchall()
-            total = c.execute("SELECT %s FROM records WHERE device=? AND ts>=? AND ts<?" % tot,
-                              (device, t0, t1)).fetchone()
+        with closing(self._reader()) as c:
+            if raw < 3600:   # 段不能比记录本身还短：一分钟一条的旧数据按 20 s 分段，会变成一个个孤立的点
+                raw = max(raw, c.execute("SELECT max(dur) FROM records WHERE device=? AND ts>=? AND ts<?",
+                                         (device, t0, t1)).fetchone()[0] or 0)
+            step = next((s for s in STEPS if s >= raw), int(math.ceil(raw / 86400.0)) * 86400)
+            return self._series(c, device, t0, t1, step, tz_s)
+
+    def _series(self, c, device, t0, t1, step, tz_s):
+        if step % SLOT_S == 0 and tz_s % SLOT_S == 0:
+            self._window(c, "w", device, t0, t1)
+            cols = ",".join("%s,min(%s_lo),max(%s_hi),sum(%s_n)" % (_wavg(m), m, m, m) for m in METRICS)
+            src, args = "temp.w", ()
+            bucket = "(slot*%d+%d)/%d*%d-%d" % (SLOT_S, tz_s, step, step, tz_s)
+        else:
+            cols = ",".join("sum({m}*dur)*1.0/sum(({m} IS NOT NULL)*dur),min({m}),max({m}),count({m})".format(m=m)
+                            for m in METRICS)
+            src, args = "records WHERE device=? AND ts>=? AND ts<?", (device, t0, t1)
+            bucket = "(ts+%d)/%d*%d-%d" % (tz_s, step, step, tz_s)
+        rows = c.execute("SELECT %s AS b,%s FROM %s GROUP BY b ORDER BY b" % (bucket, cols, src), args).fetchall()
+        total = c.execute("SELECT %s FROM %s" % (cols, src), args).fetchone()
         res = {"device": device, "from": t0, "to": t1, "step": step, "ts": [r[0] for r in rows],
                "avg": {}, "min": {}, "max": {}, "stats": {}}
         for i, m in enumerate(METRICS):
-            res["avg"][m] = [_round(r[1 + 3 * i], m) for r in rows]
-            res["min"][m] = [_round(r[2 + 3 * i], m) for r in rows]
-            res["max"][m] = [_round(r[3 + 3 * i], m) for r in rows]
+            res["avg"][m] = [_round(r[1 + 4 * i], m) for r in rows]
+            res["min"][m] = [_round(r[2 + 4 * i], m) for r in rows]
+            res["max"][m] = [_round(r[3 + 4 * i], m) for r in rows]
             a, lo, hi, n = total[4 * i:4 * i + 4]
-            res["stats"][m] = {"avg": _round(a, m), "min": _round(lo, m), "max": _round(hi, m), "n": n}
+            res["stats"][m] = {"avg": _round(a, m), "min": _round(lo, m), "max": _round(hi, m), "n": n or 0}
         return res
 
     # ── 汇总 ──
@@ -309,7 +474,7 @@ class Store:
             if hit and hit[0] == ver:
                 self._cache.move_to_end(key)
                 return hit[1]
-        with closing(self._connect()) as c:
+        with closing(self._reader()) as c:
             res = self._summary(c, device, t0, t1, tz_s, now)
         with self._cache_lock:
             self._cache[key] = (ver, res)
@@ -318,118 +483,174 @@ class Store:
         return res
 
     def _summary(self, c, device, t0, t1, tz_s, now):
-        rng = "device=? AND ts>=? AND ts<?"
-        args = (device, t0, t1)
-
-        # 一遍扫描：各项的条数、平均、最低、最高、平方均值、各级分钟数，以及综合分级。
-        # 分钟数按每条记录的时长（dur）累加，一分钟一条和 20 s 一条的数据混在一起也对
-        inner = "ts,dur,%s,%s" % (",".join(METRICS), ",".join("%s AS l_%s" % (_level_sql(m), m) for m in METRICS))
-        worst = "max(%s)" % ",".join("l_" + m for m in OVERALL)
-        aggs = []
+        self._window(c, "w", device, t0, t1)
+        cols = ["sum(n)", "sum(dur)"] + ["sum(o%d)" % k for k in range(5)]
         for m in METRICS:
-            aggs += ["count(%s)" % m, "avg(%s)" % m, "min(%s)" % m, "max(%s)" % m, "avg(%s*%s)" % (m, m)]
-            aggs += ["sum((l_%s=%d)*dur)/60.0" % (m, k) for k in range(1, 5)]
-        aggs += ["count(*)", "min(ts)", "max(ts)", "sum(dur)/60.0"] + ["sum((%s=%d)*dur)/60.0" % (worst, k)
-                                                                       for k in range(5)]
-        row = c.execute("SELECT %s FROM (SELECT %s FROM records WHERE %s)" % (",".join(aggs), inner, rng),
-                        args).fetchone()
-        nm = 9
-        tail = row[nm * len(METRICS):]
-        total, first, last = tail[0], tail[1], tail[2]
+            cols += [x.format(m=m) for x in ("sum({m}_n)", "sum({m}_w)", "sum({m}_s)", "sum({m}_q)", "min({m}_lo)",
+                                             "max({m}_hi)", "sum({m}_l1)", "sum({m}_l2)", "sum({m}_l3)", "sum({m}_l4)")]
+        row = c.execute("SELECT %s FROM temp.w" % ",".join(cols)).fetchone()
+        mins = lambda s: _mins((s or 0) / 60.0)
+        ends = [c.execute("SELECT %s(ts) FROM records WHERE device=? AND ts>=? AND ts<?" % f, (device, t0, t1)).fetchone()[0]
+                for f in ("min", "max")]
         first_ever = c.execute("SELECT min(ts) FROM records WHERE device=?", (device,)).fetchone()[0]
         start = max(t0, first_ever or t0)
         end = min(t1, now // 60 * 60 + 60)
         res = {
             "device": device, "from": t0, "to": t1, "tz": tz_s // 60,
-            "n": total, "covered": _mins(tail[3]), "expected": max(0, (end - start) // 60),
-            "first": first, "last": last,
-            "overall": {"levels": [_mins(x) for x in tail[4:9]]},
-            "metrics": {}, "daily": [], "hours": {}, "heat": None, "corr": None, "episodes": [],
+            "n": row[0] or 0, "covered": mins(row[1]), "expected": max(0, (end - start) // 60),
+            "first": ends[0], "last": ends[1],
+            "overall": {"levels": [mins(x) for x in row[2:7]]},
+            "metrics": {}, "prev": None, "daily": [], "hours": {}, "profile": None, "heat": None, "corr": None,
+            "episodes": [], "episodes_total": 0, "anomalies": [], "anomalies_total": 0, "ventilation": None,
         }
 
-        means = {}
+        bins = self._bins(c, device, t0, t1) if res["n"] else {}
         for i, m in enumerate(METRICS):
-            n, avg, lo, hi, sq = row[nm * i:nm * i + 5]
-            levels = [_mins(x) for x in row[nm * i + 5:nm * i + 9]]
-            if m in BANDS:
-                levels = levels[:3]
-            s = {"n": n, "avg": _round(avg, m), "min": _round(lo, m), "max": _round(hi, m),
-                 "std": None, "p50": None, "p95": None, "min_ts": None, "max_ts": None, "levels": levels}
-            if n:
-                means[m] = avg
-                s["std"] = _round(math.sqrt(max(0.0, sq - avg * avg)), m)
-                # 分位数在 Python 里排序求（SQLite 的 ORDER BY … OFFSET 在几十万条上要好几秒）
-                rows = c.execute("SELECT %s,ts FROM records WHERE %s AND %s IS NOT NULL" % (m, rng, m), args).fetchall()
-                vals = [r[0] for r in rows]
-                s["min_ts"] = rows[vals.index(min(vals))][1]  # 第一次出现的时刻
-                s["max_ts"] = rows[vals.index(max(vals))][1]
-                del rows
-                vals.sort()
-                for p in (50, 95):
-                    s["p%d" % p] = _round(vals[max(0, -(-len(vals) * p // 100) - 1)], m)  # 最近秩法
-                del vals
-            res["metrics"][m] = s
-        if not total:
+            n, w, s, q, lo, hi = row[7 + 10 * i:13 + 10 * i]
+            levels = [mins(x) for x in row[13 + 10 * i:17 + 10 * i]]
+            out = {"n": n or 0, "avg": None, "min": _round(lo, m), "max": _round(hi, m), "std": None,
+                   "p5": None, "p25": None, "p50": None, "p75": None, "p95": None, "min_ts": None, "max_ts": None,
+                   "levels": levels[:3] if m in BANDS else levels, "trend": None, "dist": None}
+            res["metrics"][m] = out
+            if not n:
+                continue
+            out["avg"] = _round(s / w, m)
+            out["std"] = _round(math.sqrt(max(0.0, q / w - (s / w) ** 2)), m)
+            for p in (5, 25, 50, 75, 95):
+                out["p%d" % p] = _round(an.weighted_quantile(bins[m], p / 100.0), m)
+            out["dist"] = an.distribution(bins[m], BIN_W[m])
+            if out["dist"]:
+                out["dist"]["w"] = [mins(x) for x in out["dist"]["w"]]
+            for name, v, col in (("min_ts", lo, "lo"), ("max_ts", hi, "hi")):   # 第一次出现的时刻
+                slot = c.execute("SELECT min(slot) FROM temp.w WHERE %s_%s=?" % (m, col), (v,)).fetchone()[0]
+                out[name] = c.execute("SELECT min(ts) FROM records WHERE device=? AND ts>=? AND ts<? AND %s=?" % m,
+                                      (device, max(t0, slot * SLOT_S), min(t1, (slot + 1) * SLOT_S), v)).fetchone()[0]
+        if not res["n"]:
             return res
 
+        self._prev(c, res, device, t0, t1)
+
         # 每日（按浏览器时区的零点切分）
-        d_aggs = ",".join("avg(%s),min(%s),max(%s)" % (m, m, m) for m in METRICS)
-        for r in c.execute("SELECT (ts+?)/86400 AS d,count(*),%s FROM records WHERE %s GROUP BY d ORDER BY d"
-                           % (d_aggs, rng), (tz_s,) + args):
-            day = {"start": r[0] * 86400 - tz_s, "n": r[1], "avg": {}, "min": {}, "max": {}}
+        aggs = ",".join("%s,min(%s_lo),max(%s_hi)" % (_wavg(m), m, m) for m in METRICS)
+        for r in c.execute("SELECT (slot*%d+%d)/86400 AS d,sum(n),sum(dur),%s FROM temp.w GROUP BY d ORDER BY d"
+                           % (SLOT_S, tz_s, aggs)):
+            day = {"start": r[0] * 86400 - tz_s, "n": r[1], "covered": mins(r[2]), "avg": {}, "min": {}, "max": {}}
             for i, m in enumerate(METRICS):
-                day["avg"][m] = _round(r[2 + 3 * i], m)
-                day["min"][m] = _round(r[3 + 3 * i], m)
-                day["max"][m] = _round(r[4 + 3 * i], m)
+                day["avg"][m], day["min"][m], day["max"][m] = [_round(x, m) for x in r[3 + 3 * i:6 + 3 * i]]
             res["daily"].append(day)
+        whole = [d for d in res["daily"] if d["covered"] >= TREND_MIN_COVER * 1440]
+        for m in METRICS:
+            tr = an.trend([(d["start"] // 86400, d["avg"][m]) for d in whole if d["avg"][m] is not None])
+            if tr:
+                res["metrics"][m]["trend"] = {"slope": round(tr["slope"], DECIMALS[m] + 3), "p": round(tr["p"], 4),
+                                              "n": tr["n"]}
 
         # 一天里各个钟点的平均
-        h_aggs = ",".join("avg(%s)" % m for m in METRICS)
-        hours = {m: [None] * 24 for m in METRICS}
-        for r in c.execute("SELECT ((ts+?)/3600)%%24 AS h,%s FROM records WHERE %s GROUP BY h" % (h_aggs, rng),
-                           (tz_s,) + args):
+        aggs = ",".join(_wavg(m) for m in METRICS)
+        res["hours"] = {m: [None] * 24 for m in METRICS}
+        for r in c.execute("SELECT ((slot*%d+%d)/3600)%%24 AS h,%s FROM temp.w GROUP BY h" % (SLOT_S, tz_s, aggs)):
             for i, m in enumerate(METRICS):
-                hours[m][r[0]] = _round(r[1 + i], m)
-        res["hours"] = hours
+                res["hours"][m][r[0]] = _round(r[1 + i], m)
 
-        # 逐小时平均：两个月以内给网页画 日 × 时 热力图；相关性也按它算
-        hourly = c.execute("SELECT (ts+?)/3600 AS h,%s FROM records WHERE %s GROUP BY h ORDER BY h"
-                           % (h_aggs, rng), (tz_s,) + args).fetchall()
+        # 逐小时平均：两个月以内给网页画热力图；日内规律和相关性也按它算
+        hourly = c.execute("SELECT (slot*%d+%d)/3600 AS h,sum(dur),%s FROM temp.w GROUP BY h ORDER BY h"
+                           % (SLOT_S, tz_s, aggs)).fetchall()
         if t1 - t0 <= HEAT_MAX_SPAN_S:
             res["heat"] = {"ts": [r[0] * 3600 - tz_s for r in hourly],
-                           "avg": {m: [_round(r[1 + i], m) for r in hourly] for i, m in enumerate(METRICS)}}
+                           "avg": {m: [_round(r[2 + i], m) for r in hourly] for i, m in enumerate(METRICS)}}
+        hourly = [r for r in hourly if r[1] >= 900]   # 只有零星几条记录的小时代表不了这一小时
+        if len({r[0] // 24 for r in hourly}) >= 3:
+            res["profile"] = {}
+            for i, m in enumerate(METRICS):
+                prof = an.day_profile([r[0] for r in hourly], [r[2 + i] for r in hourly])
+                for part in prof.values():
+                    for k in ("mid", "lo", "hi"):
+                        part[k] = [_round(x, m) for x in part[k]]
+                res["profile"][m] = prof
+        res["corr"] = self._corr(res, hourly)
 
-        # 两两相关：皮尔逊系数，用小时平均算（去掉分钟级的噪声，也快得多）。先减去均值，数值更稳
-        keys = [m for m in CORR_METRICS if m in means]
-        col = {m: METRICS.index(m) + 1 for m in keys}
-        mat = [[1.0 if a == b else None for b in keys] for a in keys]
-        for i, a in enumerate(keys):
+        eps = self._episodes(c, device, t0, t1)
+        res["episodes_total"] = len(eps)
+        eps.sort(key=lambda e: (e["end"] - e["start"], e["level"]), reverse=True)
+        res["episodes"] = sorted(eps[:MAX_EPISODES], key=lambda e: e["start"], reverse=True)
+        odd = self._anomalies(c, device, t0, t1, tz_s)
+        res["anomalies_total"] = len(odd)
+        odd.sort(key=lambda e: e["score"], reverse=True)
+        res["anomalies"] = sorted(odd[:MAX_EPISODES], key=lambda e: e["start"], reverse=True)
+        res["ventilation"] = self._ventilation(c, device, t0, t1)
+        return res
+
+    def _prev(self, c, res, device, t0, t1):
+        """与往前推整天数的同一段时间对比。推整天而不是推时间段的长度：拿下午和上午比，看到的只是昼夜差别"""
+        days = max(1, -(-(t1 - t0) // 86400))
+        p0, p1 = t0 - days * 86400, t1 - days * 86400
+        self._window(c, "p", device, p0, p1)
+        row = c.execute("SELECT sum(dur),%s FROM temp.p" % ",".join(
+            "%s,sum(%s_l3)+sum(%s_l4),sum(%s_w)" % (_wavg(m), m, m, m) for m in METRICS)).fetchone()
+        if not row[0] or row[0] / 60.0 < PREV_MIN_COVER * res["covered"]:
+            return
+        res["prev"] = {"from": p0, "to": p1, "days": days, "covered": _mins(row[0] / 60.0), "metrics": {}}
+        for i, m in enumerate(METRICS):
+            avg, over, w = row[1 + 3 * i:4 + 3 * i]
+            if w:
+                res["prev"]["metrics"][m] = {"avg": _round(avg, m), "over": round(over * 100.0 / w, 2)}
+
+    @staticmethod
+    def _corr(res, hourly):
+        """两两相关，用小时平均算（去掉分钟级的噪声）：皮尔逊看直线关系，斯皮尔曼看名次、不怕尖峰，
+        再看错开几小时后是否更强"""
+        keys = [m for m in CORR_METRICS if res["metrics"][m]["n"]]
+        if len(keys) < 2 or len(hourly) < 6:   # 小时数太少时系数没有意义
+            return None
+        col = {m: [r[2 + METRICS.index(m)] for r in hourly] for m in keys}
+        # 错开比较要求等间隔：缺的小时补成 None
+        last = hourly[-1][0]
+        base = max(hourly[0][0], last - LAG_HOURS + 1)
+        grid = {m: [None] * (last - base + 1) for m in keys}
+        for r in hourly:
+            if r[0] >= base:
+                for m in keys:
+                    grid[m][r[0] - base] = r[2 + METRICS.index(m)]
+        rd = lambda r: None if r is None else round(r, 3)
+        size = range(len(keys))
+        out = {"keys": keys, "r": [[1.0 if i == j else None for j in size] for i in size],
+               "rs": [[1.0 if i == j else None for j in size] for i in size], "lag": [[None] * len(keys) for _ in size]}
+        for i in size:
             for j in range(i + 1, len(keys)):
-                b = keys[j]
-                n = sx = sy = sxy = sxx = syy = 0.0
-                for r in hourly:
-                    x, y = r[col[a]], r[col[b]]
-                    if x is None or y is None:
-                        continue
-                    x -= means[a]
-                    y -= means[b]
-                    n += 1
-                    sx += x
-                    sy += y
-                    sxy += x * y
-                    sxx += x * x
-                    syy += y * y
-                mat[i][j] = mat[j][i] = _pearson(n, sx, sy, sxy, sxx, syy)
-        if len(keys) > 1 and len(hourly) >= 6:  # 小时数太少时系数没有意义
-            res["corr"] = {"keys": keys, "r": mat}
+                xs, ys = an.paired(col[keys[i]], col[keys[j]])
+                if len(xs) < 6:
+                    continue
+                r = an.pearson(xs, ys)
+                out["r"][i][j] = out["r"][j][i] = rd(r)
+                out["rs"][i][j] = out["rs"][j][i] = rd(an.spearman(xs, ys))
+                lag = an.best_lag(grid[keys[i]], grid[keys[j]], r)
+                if lag:   # 正数：列 j 比行 i 晚这么多小时
+                    out["lag"][i][j] = [lag[0], rd(lag[1])]
+                    out["lag"][j][i] = [-lag[0], rd(lag[1])]
+        return out
 
-        # 超标时段：连续处于"较差"及以上（记录间隔不超过 EPISODE_GAP_S）
+    @staticmethod
+    def _episodes(c, device, t0, t1):
+        """超标时段：达到"较差"开始，回落到阈值的 EPISODE_HOLD 以下、或断开超过 EPISODE_GAP_S 结束。
+        起止都落在真正超标的记录上，minutes 只累计超标的部分。最高值没碰到线的格不用读原始记录。"""
         eps = []
         for m in EPISODE_METRICS:
-            cur = None
-            for ts, d, v in c.execute("SELECT ts,dur,%s FROM records WHERE %s AND %s>=? ORDER BY ts" % (m, rng, m),
-                                      args + (THRESH[m][1],)):
-                if cur and ts - cur["end"] <= EPISODE_GAP_S - 60:
+            limit = THRESH[m][1]
+            hold = limit * EPISODE_HOLD
+            if not c.execute("SELECT 1 FROM temp.w WHERE %s_hi>=? LIMIT 1" % m, (limit,)).fetchone():
+                continue
+            cur, seen = None, 0
+            for ts, d, v in c.execute(
+                    "SELECT r.ts,r.dur,r.{m} FROM (SELECT DISTINCT slot FROM temp.w WHERE {m}_hi>=? ORDER BY slot) w "
+                    "CROSS JOIN records r ON r.device=? AND r.ts>=max(w.slot*{s},?) AND r.ts<min(w.slot*{s}+{s},?) "
+                    "WHERE r.{m}>=? ORDER BY r.ts".format(m=m, s=SLOT_S),
+                    (hold, device, t0, t1, hold)):
+                if cur and (ts - seen > EPISODE_GAP_S - 60 or ts - cur["end"] > EPISODE_HOLD_S):
+                    cur = None
+                seen = ts + d
+                if v < limit:
+                    continue
+                if cur:
                     cur["end"] = ts + d
                     cur["minutes"] += d / 60.0
                     if v > cur["peak"]:
@@ -441,10 +662,39 @@ class Store:
             e["level"] = level_of(e["metric"], e["peak"])
             e["peak"] = _round(e["peak"], e["metric"])
             e["minutes"] = _mins(e["minutes"])
-        res["episodes_total"] = len(eps)
-        eps.sort(key=lambda e: (e["end"] - e["start"], e["level"]), reverse=True)
-        res["episodes"] = sorted(eps[:MAX_EPISODES], key=lambda e: e["start"], reverse=True)
-        return res
+        return eps
+
+    def _anomalies(self, c, device, t0, t1, tz_s):
+        """反常时段：与前后几周同一时刻相比明显偏高或偏低，不管有没有超标"""
+        keys = [m for m in METRICS if m in ANOMALY_FLOOR]
+        a, off = -(-t0 // SLOT_S), tz_s // SLOT_S
+        self._rebuild(c, device, (a - BASE_DAYS * 96, a), (0, 0))
+        sel = "SELECT slot,%s FROM %%s" % ",".join("%s_s/%s_w" % (m, m) for m in keys)
+        rows = c.execute(sel % "rollup WHERE device=? AND slot>=? AND slot<? ORDER BY slot",
+                         (device, a - BASE_DAYS * 96, t0 // SLOT_S)).fetchall()
+        rows += c.execute(sel % "temp.w WHERE dur>=300 ORDER BY slot").fetchall()
+        slots, out = [r[0] + off for r in rows], []
+        for i, m in enumerate(keys):
+            for e in an.anomalies(slots, [r[1 + i] for r in rows], ANOMALY_FLOOR[m], 96, t0 // SLOT_S + off):
+                at = lambda s: (s - off) * SLOT_S
+                out.append({"metric": m, "start": max(t0, at(e["first"])), "end": min(t1, at(e["last"] + 1)),
+                            "peak": _round(e["peak"], m), "peak_ts": at(e["peak_slot"]), "usual": _round(e["usual"], m),
+                            "dir": e["dir"], "score": round(e["score"], 1), "level": level_of(m, e["peak"])})
+        return out
+
+    @staticmethod
+    def _ventilation(c, device, t0, t1):
+        """换气次数估算，见 airmon_analysis.air_changes"""
+        pts = c.execute("SELECT ts/{0}*{0} AS b,sum(co2*dur)*1.0/sum(dur) FROM records WHERE device=? AND ts>=? AND ts<? "
+                        "AND co2 IS NOT NULL GROUP BY b ORDER BY b".format(VENT_STEP_S),
+                        (device, max(t0, t1 - VENT_MAX_SPAN_S), t1)).fetchall()
+        items = an.air_changes(pts, VENT_STEP_S)
+        if not items:
+            return None
+        rates = [(x["ach"], x["end"] - x["start"]) for x in items]
+        return {"median": round(an.weighted_quantile(sorted(rates), 0.5), 2), "total": len(items),
+                "items": [{"start": x["start"], "end": x["end"], "from": round(x["from"]), "to": round(x["to"]),
+                           "ach": round(x["ach"], 2), "r2": round(x["r2"], 2)} for x in items[::-1][:MAX_EPISODES]]}
 
     def export_rows(self, device, t0, t1):
         with closing(self._connect()) as c:
@@ -452,6 +702,13 @@ class Store:
                             % ",".join(METRICS), (device, t0, t1))
             for row in cur:
                 yield row
+
+    def export_avg(self, device, t0, t1, step, tz_s):
+        """每小时 / 每日平均，段的边界按当地时间"""
+        with closing(self._reader()) as c:
+            s = self._series(c, device, t0, t1, step, tz_s)
+        for i, ts in enumerate(s["ts"]):
+            yield (ts,) + tuple(s["avg"][m][i] for m in METRICS)
 
 
 def csv_line(row):
@@ -638,6 +895,10 @@ class Handler(BaseHTTPRequestHandler):
             v = min(hi, v)
         return v
 
+    def _tz(self, q):
+        """tz 参数换成秒，取整到 15 分钟（现行时区都是它的整数倍）"""
+        return round(self._qint(q, "tz", 0, -TZ_MAX_MIN, TZ_MAX_MIN) / 15) * SLOT_S
+
     def _range(self, q):
         dev = q.get("device", [""])[0]
         if not DEVICE_RE.fullmatch(dev):
@@ -689,13 +950,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/v1/series":
             dev, t0, t1 = self._range(q)
             points = self._qint(q, "points", 400, 1, MAX_POINTS)
-            return self.send_json(200, self.app.store.series(dev, t0, t1, points))
+            return self.send_json(200, self.app.store.series(dev, t0, t1, points, self._tz(q)))
         if path == "/api/v1/summary":
             dev, t0, t1 = self._range(q)
-            tz = self._qint(q, "tz", 0, -TZ_MAX_MIN, TZ_MAX_MIN)
-            return self.send_json(200, self.app.store.summary(dev, t0, t1, tz * 60, int(time.time())))
+            return self.send_json(200, self.app.store.summary(dev, t0, t1, self._tz(q), int(time.time())))
         if path == "/api/v1/export.csv":
-            return self._export(*self._range(q))
+            step = self._qint(q, "step", 0)
+            if step not in (0, 3600, 86400):
+                raise HttpError(400, "step 应为 3600 或 86400")
+            return self._export(*self._range(q), step=step, tz_s=self._tz(q))
         if path == "/api/v1/update":
             return self.send_json(200, self._update_status(q.get("check", ["0"])[0] == "1"))
         raise HttpError(404, "没有这个地址")
@@ -706,16 +969,17 @@ class Handler(BaseHTTPRequestHandler):
             return {"version": VERSION, "enabled": False}
         return dict(up.status(force), version=VERSION, enabled=True, token=not self.app.view_password)
 
-    def _export(self, dev, t0, t1):
+    def _export(self, dev, t0, t1, step=0, tz_s=0):
         day = lambda t: time.strftime("%Y%m%d", time.localtime(t))
-        fname = "%s_%s-%s.csv" % (dev, day(t0), day(t1 - 1))
+        fname = "%s_%s-%s%s.csv" % (dev, day(t0), day(t1 - 1), {0: "", 3600: "_hourly", 86400: "_daily"}[step])
         # HTTP/1.0：不给长度，写完关闭连接，大文件也不必整个放进内存
         self._headers(200, "text/csv; charset=utf-8", None,
                       {"Content-Disposition": 'attachment; filename="%s"' % fname, "Cache-Control": "no-store"})
         if self.command == "HEAD":
             return
         buf = [CSV_HEADER]
-        for row in self.app.store.export_rows(dev, t0, t1):
+        store = self.app.store
+        for row in store.export_avg(dev, t0, t1, step, tz_s) if step else store.export_rows(dev, t0, t1):
             buf.append(csv_line(row))
             if len(buf) >= 1000:
                 self.wfile.write("".join(buf).encode("ascii"))
@@ -797,9 +1061,19 @@ def _retention_loop(store, keep_days):
             n = store.purge_before(int(time.time()) - keep_days * 86400)
             if n:
                 log.info("删除了 %d 条超过 %d 天的记录", n, keep_days)
+                store.warm()
         except sqlite3.Error:
             log.exception("清理旧记录失败")
         time.sleep(3600)
+
+
+def _warm(store):
+    t = time.monotonic()
+    try:
+        store.warm()
+        log.info("历史数据的预聚合已就绪（%.1f 秒）", time.monotonic() - t)
+    except sqlite3.Error:
+        log.exception("预聚合失败，用到时会再算")
 
 
 def main(argv=None):
@@ -830,6 +1104,7 @@ def main(argv=None):
         threading.Thread(target=_retention_loop, args=(app.store, a.keep_days), daemon=True).start()
 
     srv = make_server(app, a.host, a.port)
+    threading.Thread(target=_warm, args=(app.store,), daemon=True).start()
     log.info("airmon %s 已启动：http://%s:%d/  数据库 %s", VERSION, a.host, a.port, os.path.abspath(a.db))
     try:
         srv.serve_forever()

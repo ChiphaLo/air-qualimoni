@@ -19,7 +19,7 @@ $tag = "server-v$ver"
 $dist = Join-Path $PSScriptRoot "..\dist\$tag"
 New-Item -ItemType Directory -Force $dist | Out-Null
 $pkg = Join-Path $dist 'airmon-server.tar.gz'   # 文件名是更新程序下载时用的，不能改
-git -C $root archive --format=tar.gz -o $pkg HEAD LICENSE server/README.md server/airmon_server.py server/airmon_update.py server/web server/deploy
+git -C $root archive --format=tar.gz -o $pkg HEAD LICENSE server/README.md server/airmon_server.py server/airmon_analysis.py server/airmon_update.py server/web server/deploy
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 "$((Get-FileHash $pkg).Hash.ToLower())  $(Split-Path -Leaf $pkg)"
 
