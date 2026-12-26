@@ -51,18 +51,32 @@
     <div class="tiles" id="tiles"></div>
   </section>
 
-  <section class="card chart-card">
+  <!-- 选指标和时间范围：下面的曲线和汇总都跟着它，往下翻时一直停在页面顶端 -->
+  <div class="bar" id="bar">
+    <div class="chips" id="chips" role="group" aria-label="指标"></div>
+    <div class="when">
+      <button class="step" id="prev" title="往前一段" aria-label="往前一段"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="seg" id="ranges" role="group" aria-label="时间范围"></div>
+      <button class="step" id="next" title="往后一段" aria-label="往后一段"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+  </div>
+
+  <section class="card chart-card" id="chartcard">
     <div class="chart-head">
       <div class="chart-title"><span id="cname">--</span><span class="unit" id="cunit"></span></div>
-      <div class="seg" id="ranges"></div>
+      <div class="opts">
+        <button class="opt" id="cmp"></button>
+        <button class="opt" id="smooth" data-tip="加权滑动平均，去掉短时抖动；原曲线以浅色保留">平滑</button>
+      </div>
     </div>
     <div class="custom" id="custom" hidden>
       <input type="datetime-local" id="from" aria-label="开始">
       <span>—</span>
       <input type="datetime-local" id="to" aria-label="结束">
+      <button class="opt" id="back"></button>
     </div>
     <div class="chart-wrap" id="wrap">
-      <canvas id="chart"></canvas>
+      <canvas id="chart" tabindex="0" role="img"></canvas>
       <div class="tip" id="tip" hidden></div>
       <div class="empty" id="empty" hidden>这段时间没有数据</div>
     </div>
@@ -81,30 +95,50 @@
       </div>
       <div class="table-wrap">
         <table class="sum-table">
-          <thead><tr><th></th><th>平均</th><th>中位数</th><th>P95</th><th>最低</th><th>最高</th><th class="dist-h">分级</th></tr></thead>
+          <thead><tr id="sumhead"></tr></thead>
           <tbody id="sumbody"></tbody>
         </table>
       </div>
     </section>
 
     <div class="duo">
-      <section class="card pane" id="heatcard">
-        <h2><span id="heatname"></span> 每小时</h2>
-        <div class="heat" id="heat"></div>
+      <section class="card pane" id="profcard">
+        <h2><span class="mname"></span> 一天里的规律</h2>
+        <div class="legend" id="proflegend"></div>
+        <div class="mini-wrap"><canvas id="prof"></canvas></div>
       </section>
+      <section class="card pane" id="distcard">
+        <h2><span class="mname"></span> 数值分布</h2>
+        <div class="legend" id="distlegend"></div>
+        <div class="mini-wrap"><canvas id="dist"></canvas></div>
+      </section>
+    </div>
+
+    <section class="card pane" id="heatcard">
+      <h2><span class="mname"></span> 每小时<a class="csv" id="csvhour" download>导出 CSV</a></h2>
+      <div class="heat" id="heat"></div>
+    </section>
+
+    <div class="duo even">
       <section class="card pane" id="corrcard">
         <h2>相关性</h2>
         <div class="corr" id="corr"></div>
+      </section>
+      <section class="card pane" id="paircard">
+        <h2 id="pairname"></h2>
+        <p class="pair" id="pair"></p>
+        <div class="mini-wrap" id="scatwrap"><canvas id="scat"></canvas></div>
       </section>
     </div>
 
     <div class="duo">
       <section class="card pane" id="dailycard">
-        <h2>每日平均</h2>
+        <h2>每日平均<a class="csv" id="csvday" download>导出 CSV</a></h2>
         <div class="table-wrap daily-wrap"><table class="daily" id="daily"></table></div>
       </section>
       <section class="card pane" id="epcard">
-        <h2>超标时段<span class="count" id="epcount"></span></h2>
+        <div class="seg ev" id="evtabs" role="group" aria-label="时段"></div>
+        <p class="note" id="evnote"></p>
         <ol class="eps" id="eps"></ol>
         <div class="none" id="epnone" hidden>没有</div>
       </section>
@@ -117,6 +151,8 @@
   <p>在设备上打开 设置 → 服务器，填入：</p>
   <code id="ingest-url"></code>
 </section>
+
+<div class="pop" id="pop" role="tooltip" hidden></div>
 
 <footer class="foot"><button id="ver" title="检查更新" hidden></button></footer>
 </body>
