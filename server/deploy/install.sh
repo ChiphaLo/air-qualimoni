@@ -37,7 +37,7 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "需要 Pyth
 id airmon >/dev/null 2>&1 ||
     useradd --system --user-group --home-dir /var/lib/airmon --shell /usr/sbin/nologin airmon
 install -d -m 755 /opt/airmon /opt/airmon/web
-install -m 644 "$src/airmon_server.py" "$src/airmon_update.py" /opt/airmon/
+install -m 644 "$src/airmon_server.py" "$src/airmon_analysis.py" "$src/airmon_update.py" /opt/airmon/
 install -m 644 "$src"/web/* /opt/airmon/web/
 install -d -o airmon -g airmon -m 750 /var/lib/airmon
 install -d -o root -g airmon -m 750 /etc/airmon

@@ -212,6 +212,17 @@ class TestRead(ServerCase):
         self.assertEqual(cells[7], "20.00")
         self.assertEqual(cells[2], "")
 
+    def test_export_averages(self):
+        self.fill(120)
+        q = "/api/v1/export.csv?device=am-1a2b3c&from=%d&to=%d" % (HOUR, HOUR + 7200)
+        code, h, data = self.req("GET", q + "&step=3600")
+        lines = data.decode().splitlines()
+        self.assertEqual((code, len(lines)), (200, 3))
+        self.assertIn("_hourly.csv", h["Content-Disposition"])
+        cells = lines[1].split(",")
+        self.assertEqual((cells[0], cells[6], cells[7]), (str(HOUR), "429.5", "20.00"))
+        self.assertEqual(self.req("GET", q + "&step=60")[0], 400)
+
     def test_rename_and_multi_device(self):
         self.fill(2, "am-aaaaaa")
         self.fill(2, "am-bbbbbb")
