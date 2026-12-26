@@ -43,7 +43,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import airmon_analysis as an
 import airmon_update
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 METRICS = ("pm1", "pm25", "pm4", "pm10", "co2", "t", "rh", "voc", "nox")
 # 传感器量程（SPS30 / SCD41 / SHT40 / SGP41）。超出量程的数当作缺测，免得一个坏点把图表撑坏
