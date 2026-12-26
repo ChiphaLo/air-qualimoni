@@ -69,6 +69,8 @@ typedef struct {
 
 void ui_backend_get_status(ui_status_t *out);
 int ui_backend_get_series(am_metric_t m, uint32_t span_s, float *out, int n);
+/* 同一时间段逐条记录的最低 / 最高 / 平均 */
+void ui_backend_get_stats(am_metric_t m, uint32_t span_s, int n, am_stats_t *out);
 
 void ui_backend_get_settings(am_settings_t *out);
 /* 保存并立即生效（Wi-Fi、上传、校准等有变化时由后台各自处理） */

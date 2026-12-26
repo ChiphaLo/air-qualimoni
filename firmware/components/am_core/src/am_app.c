@@ -186,6 +186,18 @@ int am_app_series(am_app_t *a, am_metric_t m, uint32_t span_s, float *out, int n
     return filled;
 }
 
+void am_app_stats(am_app_t *a, am_metric_t m, uint32_t span_s, int n, am_stats_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (n <= 0 || span_s < (uint32_t)n) {
+        return;
+    }
+    lock(a);
+    uint32_t bucket = span_s / (uint32_t)n;
+    am_history_stats(&a->hist, m, (am_clock_now() / bucket + 1u) * bucket, bucket * (uint32_t)n, out);
+    unlock(a);
+}
+
 int am_app_fetch_after(am_app_t *a, uint32_t after_ts, am_record_t *out, int max)
 {
     lock(a);

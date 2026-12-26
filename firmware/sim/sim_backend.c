@@ -284,6 +284,11 @@ int ui_backend_get_series(am_metric_t m, uint32_t span_s, float *out, int n)
     return am_app_series(&s_app, m, span_s, out, n);
 }
 
+void ui_backend_get_stats(am_metric_t m, uint32_t span_s, int n, am_stats_t *out)
+{
+    am_app_stats(&s_app, m, span_s, n, out);
+}
+
 void ui_backend_get_settings(am_settings_t *out)
 {
     *out = s_cfg;

@@ -60,6 +60,11 @@ const am_metric_info_t *am_metric_info(am_metric_t m);
 am_level_t am_level_of(am_metric_t m, float v);
 int am_score_of(am_metric_t m, float v);
 
+/* 分级线，画图用：b[0..2] 依次是 良 / 较差 / 很差 的起点。温湿度没有，返回 false */
+bool am_level_bounds(am_metric_t m, float b[3]);
+/* 温湿度的舒适区间（"优"）；其他指标没有，返回 false */
+bool am_level_comfort(am_metric_t m, float *lo, float *hi);
+
 /* 综合分级：取 PM2.5、PM10、CO2、VOC、NOx 中最差的一项；worst 可为 NULL */
 am_level_t am_level_overall(const am_values_t *s, am_metric_t *worst);
 int am_score_overall(const am_values_t *s);

@@ -191,3 +191,27 @@ int am_history_series(const am_history_t *h, am_metric_t m, uint32_t t_end, uint
     }
     return filled;
 }
+
+void am_history_stats(const am_history_t *h, am_metric_t m, uint32_t t_end, uint32_t span_s, am_stats_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (m < 0 || m >= AM_M_COUNT) {
+        return;
+    }
+    int64_t t_start = (int64_t)t_end - (int64_t)span_s;
+    double sum = 0;
+    for (uint32_t i = 0; i < h->count; i++) {
+        const am_record_t *r = rec_at(h, i);
+        if (!(r->valid & AM_BIT(m)) || (int64_t)r->ts < t_start || (int64_t)r->ts >= (int64_t)t_end) {
+            continue;
+        }
+        float v = r->v[m];
+        out->min = (out->n == 0 || v < out->min) ? v : out->min;
+        out->max = (out->n == 0 || v > out->max) ? v : out->max;
+        sum += v;
+        out->n++;
+    }
+    if (out->n) {
+        out->avg = (float)(sum / out->n);
+    }
+}
