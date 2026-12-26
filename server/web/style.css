@@ -52,6 +52,14 @@ h1 { margin: 0; font-size: 22px; font-weight: 600; white-space: nowrap; overflow
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .icon-btn.small svg { width: 16px; height: 16px; }
 :root[data-theme="dark"] .sun, :root[data-theme="light"] .moon { display: none; }
+.update {
+  height: 40px; padding: 0 16px; border: 0; border-radius: 999px; white-space: nowrap; cursor: pointer;
+  background: var(--accent); color: var(--on-fill); transition: filter .2s, transform .15s, background-color .2s, color .2s;
+}
+.update:hover { filter: brightness(1.08); }
+.update:active { transform: scale(.96); }
+.update:disabled { background: var(--card2); color: var(--muted); filter: none; transform: none; cursor: default; }
+.update.failed { background: var(--poor); }
 
 .err {
   max-width: 1152px; margin: 8px auto 0; padding: 10px 16px; border-radius: 12px;
@@ -189,6 +197,11 @@ table { border-collapse: collapse; width: 100%; }
 .welcome p { color: var(--muted); }
 .welcome code { display: inline-block; padding: 10px 16px; border-radius: 12px; background: var(--card); user-select: all; word-break: break-all; }
 
+.foot { padding: 0 24px 24px; text-align: center; }
+.foot button { border: 0; background: transparent; color: var(--dim); font-size: 13px; padding: 6px 12px; cursor: pointer; transition: color .2s; }
+.foot button:hover:enabled { color: var(--text); }
+.foot button:disabled { cursor: default; }
+
 @media (max-width: 900px) {
   .now { grid-template-columns: 1fr; }
   .hero { min-height: 0; padding: 16px; }
@@ -209,6 +222,7 @@ table { border-collapse: collapse; width: 100%; }
   .stats { gap: 8px; }
   .stats b { font-size: 18px; }
   .ago { display: none; }
+  .update { height: 34px; padding: 0 12px; font-size: 13px; align-self: center; }
   .summary { gap: 14px; }
   .duo { gap: 14px; }
   .sum-card, .pane { padding: 16px 12px 12px; }

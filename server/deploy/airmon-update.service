@@ -1,0 +1,13 @@
+# 从 GitHub 更新数据服务器（以 root 运行，见 airmon_update.py）
+[Unit]
+Description=Update air monitor data server from GitHub
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/airmon/airmon.env
+ExecStart=/usr/bin/python3 /opt/airmon/airmon_update.py
+RuntimeDirectory=airmon-update
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=300
+PrivateTmp=yes
+ProtectHome=yes

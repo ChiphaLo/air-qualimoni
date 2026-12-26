@@ -37,7 +37,7 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || die "需要 Pyth
 id airmon >/dev/null 2>&1 ||
     useradd --system --user-group --home-dir /var/lib/airmon --shell /usr/sbin/nologin airmon
 install -d -m 755 /opt/airmon /opt/airmon/web
-install -m 644 "$src/airmon_server.py" /opt/airmon/
+install -m 644 "$src/airmon_server.py" "$src/airmon_update.py" /opt/airmon/
 install -m 644 "$src"/web/* /opt/airmon/web/
 install -d -o airmon -g airmon -m 750 /var/lib/airmon
 install -d -o root -g airmon -m 750 /etc/airmon
@@ -62,13 +62,15 @@ fi
 [ -z "$host" ] || set_conf AIRMON_HOST "$host"
 [ -z "$port" ] || set_conf AIRMON_PORT "$port"
 
-install -m 644 "$src/deploy/airmon.service" /etc/systemd/system/
+install -m 644 "$src"/deploy/airmon{,-update}.service "$src/deploy/airmon-update.path" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable airmon >/dev/null 2>&1
+systemctl enable --now airmon-update.path >/dev/null 2>&1
 systemctl restart airmon
 
 get() { sed -n "s/^$1=//p" "$conf"; }
 port=$(get AIRMON_PORT)
+port=${port:-8080}
 for _ in $(seq 20); do
     ver=$(python3 - "$port" <<'EOF' 2>/dev/null || true
 import json, sys, urllib.request

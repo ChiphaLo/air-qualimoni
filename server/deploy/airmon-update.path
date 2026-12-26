@@ -1,0 +1,9 @@
+# 网页上点“更新”后，服务器写下这个文件，由 airmon-update.service 处理
+[Unit]
+Description=Watch for air monitor server update requests
+
+[Path]
+PathExists=/var/lib/airmon/update.request
+
+[Install]
+WantedBy=paths.target

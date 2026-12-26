@@ -813,6 +813,82 @@
     loadRange();
   }
 
+  // ── 更新服务器 ──
+  const up = { info: null, busy: false, note: '' };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  function renderUpdate() {
+    const u = up.info, b = $('update'), v = $('ver');
+    v.hidden = !u;
+    if (!u) return;
+    const failed = !up.busy && u.state === 'failed';
+    b.hidden = !(up.busy || u.latest);
+    b.disabled = up.busy;
+    b.classList.toggle('failed', failed);
+    b.title = failed ? u.error + '（点击重试）' : '';
+    b.textContent = up.busy ? '更新中…' : failed ? '更新失败' : '更新到 ' + u.latest;
+    v.textContent = up.note || u.version;
+    v.disabled = up.busy || !u.enabled;
+  }
+  async function loadUpdate(force) {
+    up.info = await api('api/v1/update' + (force ? '?check=1' : ''));
+    if (up.info.state === 'running' && !up.busy) followUpdate(up.info.version);
+    renderUpdate();
+  }
+  async function checkNow() {
+    if (up.note) return;
+    up.note = '检查中…';
+    renderUpdate();
+    try {
+      await loadUpdate(true);
+      up.note = !up.info.checked ? '检查失败' : up.info.latest ? '' : '已是最新';
+    } catch (e) {
+      up.note = '检查失败';
+    }
+    if (up.info.latest) window.scrollTo({ top: 0, behavior: 'smooth' });
+    renderUpdate();
+    if (up.note) setTimeout(() => { up.note = ''; renderUpdate(); }, 2500);
+  }
+  // 服务器更新时会重启几秒，这期间的请求失败不算错
+  async function followUpdate(from) {
+    up.busy = true;
+    renderUpdate();
+    for (const end = Date.now() + 420000; Date.now() < end;) {
+      await sleep(1500);
+      try {
+        const u = await api('api/v1/update');
+        if (u.state === 'running') continue;
+        if (u.version !== from) { location.reload(); return; }
+        up.info = u;
+        break;
+      } catch (e) { /* 正在重启 */ }
+    }
+    up.busy = false;
+    renderUpdate();
+  }
+  async function startUpdate() {
+    // 没设网页密码时要用访问令牌证明是主人，输对一次就记在这个浏览器里
+    const headers = { 'Content-Type': 'application/json' };
+    let t = '', ask = '访问令牌（与设备上填的相同）';
+    if (up.info.token) { try { t = localStorage.getItem('airmon-token') || ''; } catch (e) {} }
+    for (;;) {
+      if (up.info.token) {
+        if (!t) t = (prompt(ask) || '').trim();
+        if (!t) return;
+        headers.Authorization = 'Bearer ' + (/^[\x21-\x7e]+$/.test(t) ? t : '-');
+      }
+      let r;
+      try {
+        r = await fetch('api/v1/update', { method: 'POST', headers, body: '{}' });
+      } catch (e) { showError(true); return; }
+      if (r.ok) break;
+      if (r.status !== 401 || !up.info.token) { showError(true); return; }
+      t = '';
+      ask = '令牌不对，请重新输入';
+    }
+    if (t) { try { localStorage.setItem('airmon-token', t); } catch (e) {} }
+    followUpdate(up.info.version);
+  }
+
   function init() {
     readHash();
     buildTiles();
@@ -856,6 +932,8 @@
         drawChart();
       });
     }
+    $('update').addEventListener('click', startUpdate);
+    $('ver').addEventListener('click', checkNow);
     $('from').addEventListener('change', customChanged);
     $('to').addEventListener('change', customChanged);
 
@@ -869,6 +947,9 @@
     refresh(true);
     setInterval(() => refresh(false), REFRESH_MS);
     setInterval(renderAgo, 15000);
+    const quiet = () => { if (!up.busy) loadUpdate(false).catch(() => {}); };
+    quiet();
+    setInterval(quiet, 3600000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(false); });
     // 手动改地址栏里 # 后面的参数、或者前进后退
     window.addEventListener('hashchange', () => {

@@ -1,6 +1,6 @@
 # 数据服务器与查看网页
 
-一个 Python 文件，只用标准库（Python 3.8+），数据存在 SQLite 里。设备每 20 秒出一条均值记录并 POST 上来，网页按设备、时间段画曲线，并把这段时间的多项数据汇总成表格和图。
+只用 Python 标准库（3.8+），没有别的依赖，数据存在 SQLite 里。设备每 20 秒出一条均值记录并 POST 上来，网页按设备、时间段画曲线，并把这段时间的多项数据汇总成表格和图。
 
 ![浅色](docs/web_light.png)
 ![深色](docs/web_dark.png)
@@ -37,6 +37,7 @@
 | --db | AIRMON_DB | 数据库文件，默认 ./airmon.db |
 | --keep-days | AIRMON_KEEP_DAYS | 只保留最近多少天，默认永久。一台设备一年约 52 万条、几十 MB |
 | --trust-proxy | | 放在反向代理后面时，按 X-Forwarded-For 记录设备地址 |
+| | AIRMON_UPDATE_REPO | 从哪个 GitHub 仓库更新服务器，默认 ChiphaLo/air-qualimoni；留空则关闭网页更新 |
 
 ## 安装
 
@@ -55,14 +56,18 @@
 | /var/lib/airmon/airmon.db | 数据 |
 | /etc/airmon/airmon.env | 监听地址、端口、令牌，可加网页密码等（见“参数”），改完 `systemctl restart airmon` |
 
-**升级**：`git pull` 后再运行一次同一个脚本，数据、令牌和设置都保留。
+**升级**：有新版本时，网页右上角会出现“更新到 X.Y.Z”，点一下就会下载、安装并重启服务，几秒后网页自动刷新。数据、令牌和设置都保留；新版本装不上或起不来时自动换回原来的版本。点网页底部的版本号可以立即检查。
+
+没设网页密码时，第一次点更新要输入访问令牌（即设备上填的那个，在 airmon.env 里），之后这个浏览器会记住。
+
+不用网页时，`systemctl start airmon-update` 效果相同，`journalctl -u airmon-update` 看记录；也可以 `git pull` 后再运行一次安装脚本。0.4.0 及更早的版本没有这个功能，要先用安装脚本升级一次。更新时以 root 运行 Release 里的安装脚本，所以能往该仓库发布的人就能控制这台服务器。
 
 **备份**：`python3 -c "import sqlite3; sqlite3.connect('/var/lib/airmon/airmon.db').backup(sqlite3.connect('backup.db'))"`，不用停服务。
 
 **卸载**：
 
-    systemctl disable --now airmon
-    rm -r /etc/systemd/system/airmon.service /opt/airmon /etc/airmon
+    systemctl disable --now airmon airmon-update.path
+    rm -r /etc/systemd/system/airmon.service /etc/systemd/system/airmon-update.* /opt/airmon /etc/airmon
     rm -r /var/lib/airmon      # 连同全部数据
     userdel airmon
 
@@ -89,6 +94,8 @@
 | GET | /api/v1/summary?device=&from=&to=&tz= | 时间段汇总，tz 为相对 UTC 的分钟数（东八区 480），按它切“日”和“钟点” |
 | GET | /api/v1/export.csv?device=&from=&to= | 原始记录，列与设备存储卡上的 CSV 相同 |
 | POST | /api/v1/devices/<id> | 改显示名称，{"name": "客厅"} |
+| GET | /api/v1/update?check= | 服务器版本、有无新版本、更新进度；check=1 立即检查 |
+| POST | /api/v1/update | 开始更新。设了网页密码时用网页密码，否则用 Bearer 令牌；要求 Content-Type: application/json |
 | GET | /healthz | 存活检查 |
 
 /api/v1/summary 返回：
@@ -117,3 +124,7 @@
     python -m unittest discover -s tests
 
 其中一项会用 gcc 编译固件里的 am_upload.c，拿它生成的请求体来测试，确认两边对协议的理解一致；没有 gcc 时跳过。
+
+## 发布新版本
+
+改 airmon_server.py 里的 VERSION，提交并推送，再运行 `tools/release.ps1 -Publish`。服务器的 Release 标签是 server-vX.Y.Z，和固件的 vX.Y.Z 分开。

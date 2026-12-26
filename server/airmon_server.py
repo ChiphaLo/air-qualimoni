@@ -14,6 +14,8 @@
     GET  /api/v1/summary           时间段汇总：各项统计与分级占比、每日、每小时、相关性、超标时段；device, from, to, tz
     GET  /api/v1/export.csv        导出原始记录：device, from, to
     POST /api/v1/devices/<id>      改设备显示名称：{"name": "客厅"}
+    GET  /api/v1/update            服务器自身的版本与更新状态；check=1 立即向 GitHub 查一次
+    POST /api/v1/update            更新服务器（设了网页密码时凭网页登录，否则要 Bearer 令牌）
     GET  /healthz                  存活检查（不需要登录）
 """
 from __future__ import annotations
@@ -37,7 +39,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlsplit
 
-VERSION = "0.4.0"
+import airmon_update
+
+VERSION = "0.5.0"
 
 METRICS = ("pm1", "pm25", "pm4", "pm10", "co2", "t", "rh", "voc", "nox")
 # 传感器量程（SPS30 / SCD41 / SHT40 / SGP41）。超出量程的数当作缺测，免得一个坏点把图表撑坏
@@ -462,6 +466,75 @@ def csv_line(row):
 CSV_HEADER = "ts,utc," + ",".join(METRICS) + "\n"  # 与设备存储卡上的 CSV 相同
 
 
+class Updater:
+    """网页上的“更新”按钮。这里只查有没有新版本、写请求文件，真正的更新由 root 的 airmon_update.py 做。"""
+    CHECK_S = 3600       # 查到的结果用这么久
+    RECHECK_S = 90       # 手动检查、上次没查成时，至少隔这么久（GitHub 对未登录的查询限每小时 60 次）
+    PICKUP_S = 30        # 请求文件这么久还没人处理，说明 airmon-update.path 没在运行
+    RUN_S = 400          # 比 airmon-update.service 的超时略长
+
+    def __init__(self, repo, request, state=airmon_update.STATE, fetch=airmon_update.latest_release):
+        self.repo = repo
+        self.request = Path(request)
+        self.state = Path(state)
+        self.fetch = fetch
+        self._lock = threading.Lock()
+        self._at = None      # 上次查询的时刻（monotonic）
+        self._ok = False
+        self._latest = None
+
+    def _check(self, force):
+        with self._lock:
+            age = None if self._at is None else time.monotonic() - self._at
+            if age is None or age >= (self.RECHECK_S if force or not self._ok else self.CHECK_S):
+                try:
+                    rel = self.fetch(self.repo)
+                    self._latest = rel["version"] if rel else None
+                    self._ok = True
+                except Exception as e:
+                    log.warning("检查更新失败：%s", e)
+                    self._ok = False
+                self._at = time.monotonic()
+            new = self._latest
+            if new and airmon_update.version_key(new) <= airmon_update.version_key(VERSION):
+                new = None
+            return self._ok, new
+
+    def _progress(self):
+        """(状态, 版本, 错误)：状态为 running / failed / 空"""
+        now = time.time()
+        try:
+            if now - self.request.stat().st_mtime < self.PICKUP_S:
+                return "running", "", ""
+            return "failed", "", "更新服务没有运行"
+        except OSError:
+            pass
+        try:
+            s = json.loads(self.state.read_text(encoding="utf-8"))
+            state, version, error, at = s["state"], s["version"], s["error"], s["at"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return "", "", ""
+        if state == "running" and now - at > self.RUN_S:
+            return "failed", version, "更新中断"
+        return (state if state in ("running", "failed") else ""), version, error
+
+    def status(self, force=False):
+        state, version, error = self._progress()
+        if state == "running":
+            return {"checked": True, "latest": version or self._latest, "state": state, "error": ""}
+        ok, new = self._check(force)
+        if state == "failed" and (not new or version not in ("", new)):  # 已经是新版，或又出了更新的版本
+            state, error = "", ""
+        return {"checked": ok, "latest": new, "state": state, "error": error}
+
+    def start(self):
+        if self._progress()[0] == "running":
+            return
+        tmp = self.request.with_suffix(".tmp")   # 先写好再改名，时刻才是新的
+        tmp.write_bytes(b"")
+        tmp.replace(self.request)
+
+
 # ── HTTP ─────────────────────────────────────────────────
 
 class Handler(BaseHTTPRequestHandler):
@@ -623,7 +696,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, self.app.store.summary(dev, t0, t1, tz * 60, int(time.time())))
         if path == "/api/v1/export.csv":
             return self._export(*self._range(q))
+        if path == "/api/v1/update":
+            return self.send_json(200, self._update_status(q.get("check", ["0"])[0] == "1"))
         raise HttpError(404, "没有这个地址")
+
+    def _update_status(self, force=False):
+        up = self.app.updater
+        if up is None:
+            return {"version": VERSION, "enabled": False}
+        return dict(up.status(force), version=VERSION, enabled=True, token=not self.app.view_password)
 
     def _export(self, dev, t0, t1):
         day = lambda t: time.strftime("%Y%m%d", time.localtime(t))
@@ -645,6 +726,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/v1/ingest":
             return self._ingest()
+        if path == "/api/v1/update":
+            return self._start_update()
         m = re.fullmatch(r"/api/v1/devices/([^/]+)", path)
         if m:
             if not self._view_allowed():
@@ -662,6 +745,22 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(404, "没有这个设备")
             return self.send_json(200, {"id": dev, "name": name})
         raise HttpError(404, "没有这个地址")
+
+    def _start_update(self):
+        self._body()
+        if self.app.view_password:
+            if not self._view_allowed():
+                return
+        elif not self.app.tokens or not self._ingest_allowed():
+            raise HttpError(401, "令牌无效")
+        # 浏览器会自动带上网页密码；别的网站不能跨站发 JSON 请求，借此挡住伪造的点击
+        if not self.headers.get("Content-Type", "").startswith("application/json"):
+            raise HttpError(415, "应为 application/json")
+        if self.app.updater is None:
+            raise HttpError(404, "这台服务器没有启用网页更新")
+        log.info("网页请求更新（来自 %s）", self._ip())
+        self.app.updater.start()
+        self.send_json(202, self._update_status())
 
     def _ingest(self):
         body = self._body()
@@ -687,9 +786,9 @@ def make_server(app, host, port):
     return srv
 
 
-def make_app(db, tokens=(), view_password="", trust_proxy=False):
+def make_app(db, tokens=(), view_password="", trust_proxy=False, updater=None):
     return SimpleNamespace(store=Store(db), tokens=[t for t in tokens if t], view_password=view_password or "",
-                           trust_proxy=trust_proxy)
+                           trust_proxy=trust_proxy, updater=updater)
 
 
 def _retention_loop(store, keep_days):
@@ -722,7 +821,9 @@ def main(argv=None):
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
     tokens = a.token + [t.strip() for t in env("AIRMON_TOKENS", "").split(",") if t.strip()]
-    app = make_app(a.db, tokens, a.view_password, a.trust_proxy)
+    # 请求文件的位置由 airmon.service 给出；直接用命令行运行时没有，也就不查更新
+    request, repo = env("AIRMON_UPDATE_REQUEST", ""), env("AIRMON_UPDATE_REPO", airmon_update.DEFAULT_REPO)
+    app = make_app(a.db, tokens, a.view_password, a.trust_proxy, Updater(repo, request) if request and repo else None)
     if not tokens:
         log.warning("没有设置上传令牌：任何人都能往这台服务器写数据。公网部署请加 --token")
     if a.keep_days > 0:

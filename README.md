@@ -23,7 +23,7 @@
        git clone https://github.com/ChiphaLo/air-qualimoni.git
        sudo bash air-qualimoni/server/deploy/install.sh --lan
 
-5. **升级**：有新版本时，设备 → 固件 会提示，点“安装”即可。
+5. **升级**：有新版本时，设备 → 固件 会提示，点“安装”即可；服务器有新版本时，网页右上角会出现更新按钮。
 
 ## 目录
 
@@ -42,7 +42,7 @@
 | firmware/sim/ | PC 模拟器：同一份 am_core + am_ui 跑在 Windows 窗口里；calib/ 为 PC→P4 渲染耗时标定 |
 | firmware/tests/ | am_core 主机单元测试（带四颗传感器的假 I²C 总线） |
 | firmware/tools/gen_fonts.py | 生成界面字体 |
-| firmware/tools/flash.ps1、release.ps1 | USB 烧录、打包发布 |
+| firmware/tools/flash.ps1、release.ps1 | USB 烧录、打包发布（服务器的发布脚本在 server/tools/release.ps1） |
 | server/ | 数据服务器（Python 标准库 + SQLite）与查看网页：曲线、多项汇总、热力图、相关性、每日与超标时段，见 server/README.md |
 | server/deploy/ | 服务器安装脚本、systemd 服务、Caddy 配置 |
 

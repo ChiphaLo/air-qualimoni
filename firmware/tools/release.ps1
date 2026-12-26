@@ -26,13 +26,13 @@ New-Item -ItemType Directory -Force $usb | Out-Null
 Copy-Item (Join-Path $Build 'air_monitor.bin') (Join-Path $dist 'firmware.bin')
 Copy-Item (Join-Path $Build 'air_monitor.bin') (Join-Path $usb 'firmware.bin')
 Copy-Item (Join-Path $Build 'bootloader\bootloader.bin'), (Join-Path $Build 'partition_table\partition-table.bin'),
-    (Join-Path $Build 'ota_data_initial.bin'), (Join-Path $PSScriptRoot 'flash.ps1') $usb
+    (Join-Path $Build 'ota_data_initial.bin'), (Join-Path $PSScriptRoot 'flash.ps1'), (Join-Path $PSScriptRoot '..\..\LICENSE') $usb
 $zip = Join-Path $dist "air-qualimoni-$tag-usb.zip"
 Compress-Archive -Path (Join-Path $usb '*') -DestinationPath $zip -Force
 Get-FileHash (Join-Path $dist 'firmware.bin'), $zip | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" }
 
 if ($Publish) {
     $notes = if ($NotesFile) { '--notes-file', $NotesFile } else { , '--generate-notes' }
-    gh release create $tag (Join-Path $dist 'firmware.bin') $zip --repo $Repo --title $tag @notes
+    gh release create $tag (Join-Path $dist 'firmware.bin') $zip --repo $Repo --title $tag --latest @notes
     exit $LASTEXITCODE
 }

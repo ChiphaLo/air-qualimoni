@@ -1,10 +1,13 @@
 """服务器测试：python -m unittest discover -s tests（在 server 目录下运行）"""
 import base64
+import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -12,10 +15,12 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import airmon_server as srv  # noqa: E402
+import airmon_update as upd  # noqa: E402
 
 TOKEN = "s3cret-token"
 NOW = int(time.time()) // 60 * 60
@@ -371,6 +376,168 @@ class TestOpen(ServerCase):
 
     def test_no_token_configured(self):
         self.assertEqual(self.upload([rec(NOW, co2=500)], token=None)[0], 200)
+
+
+class TestUpdate(ServerCase):
+    """网页上的“更新”：查版本、写请求文件、读进度"""
+    JSON = {"Content-Type": "application/json"}
+    AUTH = dict(JSON, Authorization="Bearer " + TOKEN)
+
+    def setUp(self):
+        super().setUp()
+        self.latest = "99.0.0"
+        self.calls = 0
+        self.up = self.app.updater = srv.Updater("o/r", os.path.join(self.tmp, "req"), os.path.join(self.tmp, "state"),
+                                                 self.fetch)
+
+    def fetch(self, repo):
+        self.calls += 1
+        if isinstance(self.latest, Exception):
+            raise self.latest
+        return self.latest and {"version": self.latest}
+
+    def state(self, state, version="", error="", at=None):
+        self.up.state.write_text(json.dumps({"state": state, "version": version, "error": error,
+                                             "at": time.time() if at is None else at}))
+
+    def get(self, q=""):
+        return self.get_json("/api/v1/update" + q)
+
+    def test_check(self):
+        s = self.get()
+        self.assertEqual((s["version"], s["latest"], s["checked"], s["state"], s["token"]),
+                         (srv.VERSION, "99.0.0", True, "", True))
+        self.get("?check=1")
+        self.assertEqual(self.calls, 1)      # 短时间内不重复查
+        for same in (srv.VERSION, "0.0.1", None):
+            self.up._at, self.latest = None, same
+            self.assertIsNone(self.get()["latest"])
+        self.up._at, self.latest = None, OSError("断网")
+        s = self.get()
+        self.assertEqual((s["checked"], s["latest"]), (False, None))
+
+    def test_auth(self):
+        post = lambda h: self.req("POST", "/api/v1/update", {}, h)[0]
+        self.assertEqual(post(self.JSON), 401)
+        self.assertEqual(post(dict(self.JSON, Authorization="Bearer x")), 401)
+        self.assertEqual(post({"Authorization": "Bearer " + TOKEN, "Content-Type": "text/plain"}), 415)
+        self.app.view_password = "pw"        # 设了网页密码就只认网页密码
+        self.assertEqual(post(self.AUTH), 401)
+        self.app.view_password = ""
+        self.app.tokens = []                 # 没有任何凭据时不许更新
+        self.assertEqual(post(self.JSON), 401)
+        self.assertFalse(self.up.request.exists())
+        self.app.view_password = "pw"
+        basic = "Basic " + base64.b64encode(b"x:pw").decode()
+        self.assertEqual(post(dict(self.JSON, Authorization=basic)), 202)
+        self.assertTrue(self.up.request.exists())
+
+    def test_progress(self):
+        code, _, body = self.req("POST", "/api/v1/update", {}, self.AUTH)
+        self.assertEqual((code, json.loads(body)["state"]), (202, "running"))
+        os.utime(self.up.request, (time.time() - 60,) * 2)      # 没人来取
+        self.assertEqual(self.get()["state"], "failed")
+        self.up.request.unlink()
+        self.state("running", "99.0.0")
+        self.assertEqual((self.get()["state"], self.get()["latest"]), ("running", "99.0.0"))
+        self.state("running", "99.0.0", at=time.time() - 3600)
+        self.assertEqual(self.get()["error"], "更新中断")
+        self.state("failed", "99.0.0", "校验不符")
+        self.assertEqual((self.get()["state"], self.get()["error"]), ("failed", "校验不符"))
+        self.state("failed", "98.0.0", "校验不符")              # 又出了更新的版本，旧的失败不再提示
+        self.assertEqual(self.get()["state"], "")
+        self.state("ok", "99.0.0")
+        self.assertEqual(self.get()["state"], "")
+
+    def test_disabled(self):
+        self.app.updater = None
+        self.assertEqual(self.get(), {"version": srv.VERSION, "enabled": False})
+        self.assertEqual(self.req("POST", "/api/v1/update", {}, self.AUTH)[0], 404)
+
+
+class TestUpdater(unittest.TestCase):
+    """airmon_update.py：挑版本、核对发布包、失败退回"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.app, units, conf = self.tmp / "app", self.tmp / "units", self.tmp / "airmon.env"
+        self.app.mkdir()
+        units.mkdir()
+        (self.app / "airmon_server.py").write_text('VERSION = "1.0.0"\n')
+        (units / "airmon.service").write_text("old")
+        conf.write_text("A=1\n")
+        self.request = self.tmp / "update.request"
+        self.pkg = self.package("1.1.0")
+        self.digest = hashlib.sha256(self.pkg).hexdigest()
+        self.systemctl = []
+        fake = {
+            "APP_DIR": self.app, "UNIT_DIR": units, "CONF": conf, "REQUEST": self.request, "STATE": self.tmp / "state.json",
+            "latest_release": lambda repo, t: {"version": "1.1.0", "url": "u", "sha256": self.digest},
+            "_get": lambda url, t, limit: self.pkg, "install": self.install,
+        }
+        for k, v in fake.items():
+            p = mock.patch.object(upd, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(upd.subprocess, "run", lambda a, **kw: self.systemctl.append(a[1:]))
+        p.start()
+        self.addCleanup(p.stop)
+        self.install_error = None
+
+    def package(self, version, name="server/airmon_server.py"):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for n, text in ((name, 'VERSION = "%s"\n' % version), ("server/deploy/install.sh", "exit 0\n")):
+                info = tarfile.TarInfo(n)
+                info.size = len(text)
+                t.addfile(info, io.BytesIO(text.encode()))
+        return buf.getvalue()
+
+    def install(self, src, version):
+        shutil.copy(str(src / "airmon_server.py"), str(self.app))
+        (upd.UNIT_DIR / "airmon.service").write_text("new")
+        if self.install_error:
+            raise self.install_error
+
+    def run_main(self):
+        self.request.write_bytes(b"")
+        with mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            code = upd.main()
+        self.assertFalse(self.request.exists())
+        return code, json.loads(upd.STATE.read_text(encoding="utf-8")), upd.file_version(self.app / "airmon_server.py")
+
+    def test_ok(self):
+        code, s, v = self.run_main()
+        self.assertEqual((code, s["state"], s["version"], v), (0, "ok", "1.1.0", "1.1.0"))
+        code, s, v = self.run_main()         # 已经是最新：什么都不做
+        self.assertEqual((code, s["state"], v), (0, "ok", "1.1.0"))
+
+    def test_rollback(self):
+        for err in (upd.UpdateError("服务没有正常启动"), SystemExit("更新超时")):
+            self.install_error = err
+            code, s, v = self.run_main()
+            self.assertEqual((code, s["state"], s["error"], v), (1, "failed", err.args[0], "1.0.0"))
+            self.assertEqual((upd.UNIT_DIR / "airmon.service").read_text(), "old")
+            self.assertEqual(self.systemctl[-2:], [["daemon-reload"], ["restart", "airmon"]])
+
+    def test_bad_package(self):
+        self.digest = "0" * 64
+        self.assertEqual(self.run_main()[1]["error"], "下载的文件校验不符")
+        self.digest = ""
+        for pkg in (self.package("1.2.0"), self.package("1.1.0", "../airmon_server.py"), b"not a tar"):
+            self.pkg = pkg
+            code, s, v = self.run_main()
+            self.assertEqual((code, s["state"], s["version"], v), (1, "failed", "1.1.0", "1.0.0"))
+        self.assertEqual(self.systemctl, [])  # 核对没过，没有动过正在运行的服务
+
+    def test_pick_release(self):
+        def r(tag, asset=upd.ASSET, **kw):
+            return dict({"tag_name": tag, "assets": [{"name": asset, "browser_download_url": tag, "digest": "sha256:ab"}]}, **kw)
+        got = upd.pick_release([r("v9.9.9"), r("server-v0.9.0"), r("server-v0.10.0"), r("server-v1.0.0", draft=True),
+                                r("server-v1.1.0", prerelease=True), r("server-v1.2.0", "firmware.bin"), r("server-v2.0")])
+        self.assertEqual(got, {"version": "0.10.0", "url": "server-v0.10.0", "sha256": "ab"})
+        self.assertIsNone(upd.pick_release([r("v0.3.0")]))
 
 
 if __name__ == "__main__":
