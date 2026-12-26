@@ -1,0 +1,65 @@
+# 编译固件并打成与 firmware/tools/release.ps1 相同的两个文件，放在这次运行的 Artifacts 里。只编译，不发布。
+name: 固件
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['firmware/**', 'hardware/generated/**', '.github/workflows/firmware.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container: espressif/idf:v5.5.5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 主机单元测试
+        run: make -C firmware/tests
+
+      - name: 编译
+        run: |
+          . "$IDF_PATH/export.sh" >/dev/null
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cd firmware
+          idf.py build
+          git diff --exit-code -- dependencies.lock   # 组件版本必须和锁定的一致
+
+      - name: 打包
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, shutil, zipfile
+          b, dist = pathlib.Path('firmware/build'), pathlib.Path('dist')
+          cfg = json.loads((b / 'config/sdkconfig.json').read_text())
+          for k in ('AM_DEFAULT_WIFI_SSID', 'AM_DEFAULT_WIFI_PASSWORD', 'AM_DEFAULT_SERVER_URL', 'AM_DEFAULT_TOKEN', 'AM_PROVISION_ID'):
+              assert not cfg.get(k), '这次编译预置了 %s，不能公开发布' % k
+          ver = json.loads((b / 'project_description.json').read_text())['project_version']
+          dist.mkdir()
+          shutil.copy(b / 'air_monitor.bin', dist / 'firmware.bin')
+          files = {'firmware.bin': b / 'air_monitor.bin', 'bootloader.bin': b / 'bootloader/bootloader.bin',
+                   'partition-table.bin': b / 'partition_table/partition-table.bin', 'ota_data_initial.bin': b / 'ota_data_initial.bin',
+                   'flash.ps1': pathlib.Path('firmware/tools/flash.ps1'), 'LICENSE': pathlib.Path('LICENSE')}
+          with zipfile.ZipFile(dist / ('air-qualimoni-v%s-usb.zip' % ver), 'w', zipfile.ZIP_DEFLATED) as z:
+              for name, src in files.items():
+                  z.write(src, name)
+          for f in sorted(dist.iterdir()):
+              print(hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_size, f.name)
+          with open(os.environ['GITHUB_ENV'], 'a') as e:
+              e.write('VER=%s\n' % ver)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: air-qualimoni-v${{ env.VER }}
+          path: dist/
+          if-no-files-found: error
