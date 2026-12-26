@@ -1,0 +1,10 @@
+# ESP32-P4 v3.x 的二级引导程序超过 24 KB，分区表因此从默认的 0x8000 挪到 0x10000
+# （sdkconfig.defaults 里的 CONFIG_PARTITION_TABLE_OFFSET）。偏移留空，由工具依次排布。
+# 两个应用分区轮流写：升级写进没在运行的那个，新固件起不来就退回原来的（main/app_ota.c）。
+# nvs 的位置不能动，否则升级后设置会丢。
+# Name,   Type, SubType, Offset,  Size,    Flags
+nvs,      data, nvs,     ,        0x10000,
+phy_init, data, phy,     ,        0x1000,
+otadata,  data, ota,     ,        0x2000,
+ota_0,    app,  ota_0,   ,        6M,
+ota_1,    app,  ota_1,   ,        6M,

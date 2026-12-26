@@ -1,0 +1,249 @@
+# 室内空气监测仪 —— 统一引脚配置（唯一事实来源）
+# 接线表、接线图、固件头文件 board_pins.h、模拟界面用的 pinmap.json 全部由本文件生成：
+#   python tools/gen_pinmap.py      校验 + 生成 generated/
+#   python tools/draw_wiring.py     生成 diagrams/
+# 改线只改这里，然后重新生成；不要手改 generated/ 和 diagrams/。
+
+schema: 1
+
+meta:
+  project: air-monitor
+  hw_rev: proto-1
+  updated: "2026-11-16"
+  verified_on_hardware: false          # 硬件未到货，全部依据原理图与数据手册
+  mainboard: OSPTEK ESP32-P4C5-Module 底板 V1.5（ESP32-P4 v3.x + ESP32-C5）
+  display: YDP500BT004-V1（5 英寸 720×1280，JD9365 + CHSC5432）
+  adapter: TFT050BT231 转接板 V1.0
+
+# ───────────────────────── 电源轨 ─────────────────────────
+rails:
+  P5V:  {net: VIN_5V, volts: 5.0, color: "#D32F2F", wire: 红}
+  P3V3: {net: "+3V3", volts: 3.3, color: "#EF6C00", wire: 橙}
+  GND:  {net: GND,    volts: 0.0, color: "#212121", wire: 黑}
+signals:
+  SDA:  {color: "#1565C0", wire: 蓝}
+  SCL:  {color: "#C79100", wire: 黄}
+
+# ───────────────────────── ESP32-P4 GPIO 分配 ─────────────────────────
+# fw: true  固件配置并使用
+# fw: false 物理上已连到该 GPIO，但固件默认不配置/不驱动（头文件里给 GPIO_NUM_NC，另给 *_NET 记录实际网络）
+# scope: project 本项目使用；onboard 板载外设占用，本项目首版不用但不可挪作他用
+gpio:
+  # 传感器 I²C（J4 排针引出，本项目新增接线）
+  - {name: SENSOR_I2C_SDA, gpio: 1,  fw: true,  scope: project, route: "J4-18 → 分线板 P1-5", note: "开漏；LP_GPIO1/XTAL_32K_P，不启用外部 32k 晶振"}
+  - {name: SENSOR_I2C_SCL, gpio: 2,  fw: true,  scope: project, route: "J4-19 → 分线板 P1-6", note: "开漏；MTCK，不使用引脚 JTAG"}
+
+  # 屏幕（J3 → FPC → 转接板 → 屏）
+  - {name: LCD_RST,        gpio: 5,  fw: true,  scope: project, route: "J3-6 → LCD-13", note: "低有效；主板 R53/C14 + 转接板 R5/C5 上拉 RC。厂家例程未驱动（-1）"}
+  - {name: LCD_TE,         gpio: 4,  fw: false, scope: project, route: "J3-7 → LCD-12", note: "撕裂同步输入；DSI 视频模式不需要"}
+  - {name: LCD_BL_PWM,     gpio: 20, fw: true,  scope: project, route: "SY7200 EN（板内）", note: "高有效；R1 10k 上拉，上电即亮，固件需尽早拉低"}
+  - {name: TOUCH_I2C_SDA,  gpio: 7,  fw: true,  scope: project, route: "J3-26 → LCD-3", note: "与板载 ES8311、CSI 电平转换共用"}
+  - {name: TOUCH_I2C_SCL,  gpio: 8,  fw: true,  scope: project, route: "J3-27 → LCD-2", note: "同上"}
+  - {name: TOUCH_INT,      gpio: 21, fw: true,  scope: project, route: "J3-25 → LCD-4", note: "低有效；转接板 R3 10k 上拉"}
+  - {name: TOUCH_RST,      gpio: 6,  fw: false, scope: project, route: "J3-28 → LCD-5", note: "核心板内同时连 C5 GPIO2（ESP-Hosted 主机唤醒线）；靠转接板 R4/C1 上电复位，固件不驱动"}
+
+  # ESP32-C5 无线协处理器（核心板内部连线，无需接线）
+  - {name: C5_SDIO_CLK,    gpio: 18, fw: true,  scope: project, route: "核心板内 → C5 GPIO9"}
+  - {name: C5_SDIO_CMD,    gpio: 19, fw: true,  scope: project, route: "核心板内 → C5 GPIO10"}
+  - {name: C5_SDIO_D0,     gpio: 14, fw: true,  scope: project, route: "核心板内 → C5 GPIO8"}
+  - {name: C5_SDIO_D1,     gpio: 15, fw: true,  scope: project, route: "核心板内 → C5 GPIO7"}
+  - {name: C5_SDIO_D2,     gpio: 16, fw: true,  scope: project, route: "核心板内 → C5 GPIO14"}
+  - {name: C5_SDIO_D3,     gpio: 17, fw: true,  scope: project, route: "核心板内 → C5 GPIO13"}
+  - {name: C5_RESET,       gpio: 54, fw: true,  scope: project, route: "核心板内 → C5 CHIP_PU；亦到 J4-8 与下载切换开关", note: "极性按 ESP-Hosted 配置核对"}
+
+  # microSD（板载 TF 卡槽，SDMMC 4 线）
+  - {name: SD_CLK,         gpio: 43, fw: true,  scope: project, route: "TF 卡槽"}
+  - {name: SD_CMD,         gpio: 44, fw: true,  scope: project, route: "TF 卡槽", note: "板载 10k 上拉"}
+  - {name: SD_D0,          gpio: 39, fw: true,  scope: project, route: "TF 卡槽", note: "板载 10k 上拉"}
+  - {name: SD_D1,          gpio: 40, fw: true,  scope: project, route: "TF 卡槽", note: "板载 10k 上拉"}
+  - {name: SD_D2,          gpio: 41, fw: true,  scope: project, route: "TF 卡槽", note: "板载 10k 上拉"}
+  - {name: SD_D3,          gpio: 42, fw: true,  scope: project, route: "TF 卡槽", note: "板载 10k 上拉"}
+  - {name: SD_DET,         gpio: 45, fw: true,  scope: project, route: "TF 卡槽 SWITCH", note: "板载 10k 上拉；插卡电平到货实测"}
+
+  # 调试串口 / 启动
+  - {name: UART0_TX,       gpio: 37, fw: true,  scope: project, route: "CH343P（开关拨 P4）"}
+  - {name: UART0_RX,       gpio: 38, fw: true,  scope: project, route: "CH343P（开关拨 P4）"}
+  - {name: BOOT_KEY,       gpio: 35, fw: false, scope: project, route: "BOOT 按键", note: "启动 strapping，运行期可读作按键"}
+
+  # 板载但首版不用（保留，不得挪用）
+  - {name: I2S_MCLK,       gpio: 13, fw: false, scope: onboard, route: "ES8311 MCLK"}
+  - {name: I2S_BCLK,       gpio: 12, fw: false, scope: onboard, route: "ES8311 SCLK"}
+  - {name: I2S_WS,         gpio: 10, fw: false, scope: onboard, route: "ES8311 LRCK"}
+  - {name: I2S_DIN,        gpio: 11, fw: false, scope: onboard, route: "ES8311 ASDOUT → P4"}
+  - {name: I2S_DOUT,       gpio: 9,  fw: false, scope: onboard, route: "P4 → ES8311 DSDIN"}
+  - {name: PA_EN,          gpio: 53, fw: false, scope: onboard, route: "NS4150B 使能", note: "板载 10k 下拉，默认关"}
+  - {name: CSI_RST,        gpio: 26, fw: false, scope: onboard, route: "摄像头复位（经二极管，1.8 V 域）"}
+
+# 备选：GPIO1/2 若到货后发现被占用，传感器 I²C 改到 J4-33/J4-34
+alternates:
+  sensor_i2c: {sda_gpio: 22, scl_gpio: 23, sda_pin: "J4-33", scl_pin: "J4-34"}
+
+# ───────────────────────── I²C 总线与器件 ─────────────────────────
+i2c:
+  sensor:
+    port: 1
+    sda: SENSOR_I2C_SDA
+    scl: SENSOR_I2C_SCL
+    freq_hz: 100000                    # SCD4x 最高 100 kHz（数据手册表 7）
+    internal_pullup: false
+    pullup: "模块自带，上拉到 +3V3：SCD41 板 4.7 kΩ（v2.2）、SHT40 板 10 kΩ；分线板 R1/R2 预留不焊"
+    devices:
+      - {name: SPS30, addr: 0x69, rail: P5V,  vmin: 4.5,  vmax: 5.5, i_ma: 80,  note: "PM1.0/2.5/4.0/10；SEL 接 GND 进入 I²C"}
+      - {name: SCD41, addr: 0x62, rail: P3V3, vmin: 2.4,  vmax: 3.6, i_ma: 205, note: "CO₂；芯片可 5.5 V，但 VIH=0.7·VDD，3.3 V 总线下必须 3.3 V 供电；峰值 205 mA"}
+      - {name: SHT40, addr: 0x44, rail: P3V3, vmin: 1.08, vmax: 3.6, i_ma: 1,   note: "温湿度；B 料号为 0x45，以扫描结果为准"}
+      - {name: SGP41, addr: 0x59, rail: P3V3, vmin: 1.7,  vmax: 3.6, i_ma: 5,   note: "VOC/NOx 原始信号；VIN 丝印不代表可接 5 V"}
+  board:
+    port: 0
+    sda: TOUCH_I2C_SDA
+    scl: TOUCH_I2C_SCL
+    freq_hz: 100000                    # 厂家例程值；注释称 100k~400k 可用
+    internal_pullup: false
+    pullup: "主板 R49/R52 10 kΩ + 转接板 R1/R2 10 kΩ → 并联约 5 kΩ，上拉到 +3V3"
+    devices:
+      - {name: CHSC5432, addr: 0x2E, rail: P3V3, note: "电容触摸"}
+      - {name: ES8311,   addr: 0x18, rail: P3V3, note: "板载音频编解码器，首版不用，地址已占"}
+
+# ───────────────────────── 屏幕 / 触摸 / 背光参数 ─────────────────────────
+display:
+  h_res: 720
+  v_res: 1280
+  color: RGB565
+  # dpi_clk_mhz 必须是 240 MHz 的整数分之一：例程的 63 实际只能分出 60，驱动按 63 算 DSI 主机的行时序，
+  # 主机比像素早约 2 个像素开始发一行，开机第一行欠载，此后每行错开 2 像素（横屏上沿露出下沿的内容）。
+  dsi: {lanes: 2, lane_mbps: 870, dpi_clk_mhz: 60, phy_ldo_chan: 3, phy_ldo_mv: 2500}
+  timing: {hbp: 42, hsync: 8, hfp: 42, vbp: 12, vsync: 4, vfp: 24}
+  backlight: {pwm_hz: 25000, active_high: true}   # SY7200A EN/PWM 调光 20 kHz~1 MHz
+  # 横向安装：界面按 1280×720 绘制，PPA 旋转后写入面板原生的竖屏帧缓冲。
+  # rotate_ccw = 界面相对面板原生方向的逆时针转角。90：面板原生的顶边朝右；270：顶边朝左。
+  mount: {orientation: landscape, rotate_ccw: 90}
+touch:
+  x_max: 720
+  y_max: 1280
+  swap_xy: false
+  mirror_x: false
+  mirror_y: false
+storage:
+  sdmmc: {slot: 0, width: 4}
+
+# ───────────────────────── 连接器针位 ─────────────────────────
+connectors:
+  MB.J4:
+    title: 主板 J4 排针 2×17（2.54 mm）
+    pins: {1: VIN_5V, 2: VIN_5V, 3: GND, 4: GND, 5: "+3V3", 6: "+3V3", 7: GPIO0, 8: GPIO54,
+           9: C5_IO28, 10: C5_IO27, 11: C5_IO26, 12: C5_IO25, 13: C5_IO24, 14: C5_IO23,
+           15: C5_IO6, 16: C5_IO5, 17: C5_IO4, 18: GPIO1, 19: GPIO2, 20: GPIO3, 21: GPIO4,
+           22: GPIO5, 23: GPIO6, 24: GPIO7, 25: GPIO8, 26: GPIO9, 27: GPIO10, 28: GPIO11,
+           29: GPIO12, 30: GPIO13, 31: GPIO20, 32: GPIO21, 33: GPIO22, 34: GPIO23}
+
+  MB.J3:
+    title: 主板 J3 MIPI-DSI 座（30P 0.5 mm）
+    pins: {1: VLED+, 2: VLED-, 3: VLED-, 4: "+3V3", 5: "+3V3", 6: LCD_RST, 7: LCD_TE, 8: NC,
+           9: GND, 10: DSI_D0_P, 11: DSI_D0_N, 12: GND, 13: DSI_D1_P, 14: DSI_D1_N, 15: GND,
+           16: DSI_CLK_P, 17: DSI_CLK_N, 18: GND, 19: NC, 20: NC, 21: GND, 22: NC, 23: NC,
+           24: GND, 25: TP_INT, 26: TP_SDA, 27: TP_SCL, 28: TP_RST, 29: "+3V3", 30: "+3V3"}
+
+  ADP.J1:
+    title: 转接板 J1（30P 0.5 mm，接主板）
+    pins: {1: VLED+, 2: VLED-, 3: VLED-, 4: "+3V3", 5: "+3V3", 6: LCD_RST, 7: LCD_TE, 8: NC,
+           9: GND, 10: DSI_D0_P, 11: DSI_D0_N, 12: GND, 13: DSI_D1_P, 14: DSI_D1_N, 15: GND,
+           16: DSI_CLK_P, 17: DSI_CLK_N, 18: GND, 19: NC, 20: NC, 21: GND, 22: NC, 23: NC,
+           24: GND, 25: TP_INT, 26: TP_SDA, 27: TP_SCL, 28: TP_RST, 29: "+3V3", 30: "+3V3"}
+
+  ADP.LCD1:
+    title: 转接板 LCD1（30P 0.5 mm，接屏幕尾排）
+    pins: {1: GND, 2: TP_SCL, 3: TP_SDA, 4: TP_INT, 5: TP_RST, 6: "+3V3", 7: GND, 8: VLED+,
+           9: VLED+, 10: VLED-, 11: VLED-, 12: LCD_TE, 13: LCD_RST, 14: NC, 15: GND,
+           16: "+3V3", 17: "+3V3", 18: GND, 19: GND, 20: D2_TERM, 21: D2_TERM, 22: GND,
+           23: DSI_D1_N, 24: DSI_D1_P, 25: GND, 26: DSI_D0_N, 27: DSI_D0_P, 28: GND,
+           29: DSI_CLK_N, 30: DSI_CLK_P}
+
+  LCD.FPC:
+    title: 屏幕尾排 YDP500BT004-V1（规格书第 5 页）
+    pins: {1: TP-GND, 2: CTP_SCL, 3: CTP_SDA, 4: CTP_INT, 5: CTP_RST, 6: CTP_VDD, 7: GND,
+           8: LEDA, 9: LEDA, 10: LEDK, 11: LEDK, 12: TE, 13: RESET, 14: ID, 15: GND,
+           16: VCC18, 17: VCC28, 18: GND, 19: GND, 20: D2N, 21: D2P, 22: GND, 23: D1N,
+           24: D1P, 25: GND, 26: D0N, 27: D0P, 28: GND, 29: CLKN, 30: CLKP}
+
+  # 被动分线板（2.54 mm 洞洞板，自焊）。各排针针序与对应模块一致，线束 1:1 直连。
+  BRK.P1: {title: 分线板 P1（主板侧 1×6）,   pins: {1: P5V, 2: GND, 3: GND, 4: P3V3, 5: SDA, 6: SCL}}
+  BRK.P2: {title: 分线板 P2（SPS30 1×5）,    pins: {1: P5V, 2: SDA, 3: SCL, 4: GND, 5: GND}}
+  BRK.P3: {title: 分线板 P3（SCD41 1×4）,    pins: {1: SDA, 2: SCL, 3: GND, 4: P3V3}}
+  BRK.P4: {title: 分线板 P4（SHT40 1×4）,    pins: {1: SDA, 2: SCL, 3: GND, 4: P3V3}}
+  BRK.P5: {title: 分线板 P5（SGP41 1×4）,    pins: {1: P3V3, 2: GND, 3: SCL, 4: SDA}}
+
+  SPS30.CN: {title: SPS30（ZHR-5，1.5 mm）,      pins: {1: VDD, 2: SDA, 3: SCL, 4: SEL, 5: GND}}
+  SCD41.JP: {title: SCD41 红板 4 孔排针（背面丝印）, pins: {1: SDA, 2: SCL, 3: GND, 4: VCC}}
+  SHT40.JP: {title: SHT40 红板 4 孔排针（背面丝印）, pins: {1: SDA, 2: SCL, 3: GND, 4: VCC}}
+  SGP41.H:  {title: SGP41 紫板 4 孔排针（正面丝印）, pins: {1: VIN, 2: GND, 3: SCL, 4: SDA}}
+
+# 分线板上可选件（默认：电容焊，电阻不焊）
+breakout_parts:
+  - {ref: C1, value: "10 µF ≥6.3 V", between: [P3V3, GND], fit: true,  note: "SCD41 峰值电流 205 mA，就近储能"}
+  - {ref: C2, value: "10 µF ≥10 V",  between: [P5V, GND],  fit: true,  note: "SPS30 风扇启动"}
+  - {ref: R1, value: "4.7 kΩ",       between: [SDA, P3V3], fit: false, note: "仅当实测总线无上拉时补焊"}
+  - {ref: R2, value: "4.7 kΩ",       between: [SCL, P3V3], fit: false, note: "同上"}
+
+# ───────────────────────── 逐线接线 ─────────────────────────
+# kind: dupont = 2.54 mm 杜邦母-母 约 10 cm；zhr5 = SPS30 配套 ZHR-5 成品线（线色以实物为准，只认针位）
+wires:
+  - {id: A1, from: MB.J4.2,   to: BRK.P1.1,  net: P5V,  kind: dupont}
+  - {id: A2, from: MB.J4.4,   to: BRK.P1.2,  net: GND,  kind: dupont}
+  - {id: A3, from: MB.J4.3,   to: BRK.P1.3,  net: GND,  kind: dupont}
+  - {id: A4, from: MB.J4.6,   to: BRK.P1.4,  net: P3V3, kind: dupont}
+  - {id: A5, from: MB.J4.18,  to: BRK.P1.5,  net: SDA,  kind: dupont}
+  - {id: A6, from: MB.J4.19,  to: BRK.P1.6,  net: SCL,  kind: dupont}
+
+  - {id: B1, from: BRK.P2.1,  to: SPS30.CN.1, net: P5V, kind: zhr5}
+  - {id: B2, from: BRK.P2.2,  to: SPS30.CN.2, net: SDA, kind: zhr5}
+  - {id: B3, from: BRK.P2.3,  to: SPS30.CN.3, net: SCL, kind: zhr5}
+  - {id: B4, from: BRK.P2.4,  to: SPS30.CN.4, net: GND, kind: zhr5, note: "SEL 接地 = I²C 模式，必须在上电前接好"}
+  - {id: B5, from: BRK.P2.5,  to: SPS30.CN.5, net: GND, kind: zhr5}
+
+  - {id: C1, from: BRK.P3.1,  to: SCD41.JP.1, net: SDA,  kind: dupont}
+  - {id: C2, from: BRK.P3.2,  to: SCD41.JP.2, net: SCL,  kind: dupont}
+  - {id: C3, from: BRK.P3.3,  to: SCD41.JP.3, net: GND,  kind: dupont}
+  - {id: C4, from: BRK.P3.4,  to: SCD41.JP.4, net: P3V3, kind: dupont}
+
+  - {id: D1, from: BRK.P4.1,  to: SHT40.JP.1, net: SDA,  kind: dupont}
+  - {id: D2, from: BRK.P4.2,  to: SHT40.JP.2, net: SCL,  kind: dupont}
+  - {id: D3, from: BRK.P4.3,  to: SHT40.JP.3, net: GND,  kind: dupont}
+  - {id: D4, from: BRK.P4.4,  to: SHT40.JP.4, net: P3V3, kind: dupont}
+
+  - {id: E1, from: BRK.P5.1,  to: SGP41.H.1,  net: P3V3, kind: dupont}
+  - {id: E2, from: BRK.P5.2,  to: SGP41.H.2,  net: GND,  kind: dupont}
+  - {id: E3, from: BRK.P5.3,  to: SGP41.H.3,  net: SCL,  kind: dupont}
+  - {id: E4, from: BRK.P5.4,  to: SGP41.H.4,  net: SDA,  kind: dupont}
+
+# 排线（两端同号针一一对应）
+fpc:
+  - {id: F1, a: MB.J3,    b: ADP.J1,  pins: 30, pitch_mm: 0.5, note: "厂家配套 FPC；同向/反向与接触面向厂家确认"}
+  - {id: F2, a: ADP.LCD1, b: LCD.FPC, pins: 30, pitch_mm: 0.5, note: "屏幕自带尾排直接插入 LCD1"}
+
+# 其余连接
+other:
+  - {id: G1, from: "5 V / 3 A USB-C 电源", to: "主板 USB TO TTL Type-C 口", note: "开发期同时作烧录与日志口；两个 Type-C 经理想二极管汇到 VIN_5V，只接一路"}
+  - {id: G2, from: "C5 双频天线", to: "核心板 IPEX-1 座", note: "远离 DSI 排线与 SPS30 金属壳"}
+  - {id: G3, from: "microSD 卡", to: "主板背面 TF 卡槽", note: "历史数据落盘用，可后装"}
+
+# 转接板上的被动件（原理图 SCH_TFT050BT231 V1.0）
+adapter_parts:
+  - "R1/R2/R3 10 kΩ：TP_SCL / TP_SDA / TP_INT 上拉到 +3V3"
+  - "R4 10 kΩ + C1 0.1 µF：TP_RST 上电复位 RC"
+  - "R5 10 kΩ + C5 0.1 µF：LCD_RST 上电复位 RC"
+  - "R6/R7 10 kΩ：屏幕 D2N/D2P 下拉到 GND（只用 2 Lane）"
+  - "C2/C3/C4/C6：+3V3 去耦"
+
+# ───────────────────────── 到货后必须核实 ─────────────────────────
+verify:
+  - "主板：底板丝印版本为 V1.5；J4 的 1 脚（方形焊盘）与 5V / GND / 3V3 / IO1 / IO2 丝印和本表一致。"
+  - "GPIO6：厂家核心板连接图显示 P4 GPIO6 ↔ C5 GPIO2，底板又把 GPIO6 用作 TP_RST。向厂家确认 C5 固件不在该脚输出（ESP-Hosted Host Wake-up）；若输出，触摸可能被复位或拉住。"
+  - "F1 排线：同向还是反向、金手指朝向、1 脚对 1 脚。插反时 J3-1 的背光升压输出会落到转接板的 3.3 V 脚。"
+  - "SCD41 / SHT40 红板：供电范围、上拉、针序取自 LaskaKit 开源原理图，默认所购板与其一致。用万用表确认 4 孔丝印为 SDA-SCL-GND-VCC，且板上无稳压器。"
+  - "SGP41 紫板：确认无稳压/电平转换；量 SDA、SCL 对 VIN 的电阻判断有无上拉。"
+  - "SPS30：成品线必须 5 根线全引出；按针位而不是线色确认 1-VDD … 5-GND。"
+  - "上电前断电量：5V 与 3V3 不通，二者对 GND 不短路；SDA、SCL 对 3V3 应为几 kΩ（各模块上拉并联），低于 1 kΩ 需去掉多余上拉。"
+  - "上电后量：SDA、SCL 空闲电平约 3.3 V，不得出现 5 V。"
+  - "3V3 纹波：SCD4x 数据手册要求峰峰值 ≤ 30 mV，主板 3.3 V 来自降压芯片，需实测。"
+  - "microSD：核心板内 GPIO39–44 所在 IO 电源域的供电方式未见于公开资料，首次调卡时确认是否要启用片内 LDO。"
+  - "背光：板上丝印型号为 SY7200，PWM 频率按 SY7200A 资料取 25 kHz（EN 调光 20 kHz~1 MHz），到货后核对型号。"
+  - "横向安装方向：display.mount.rotate_ccw 默认 90（面板原生顶边朝右）。装进外壳后若画面上下颠倒，改为 270 重新生成；触摸坐标随之变换，无需另改。"

@@ -1,0 +1,1167 @@
+{
+  "schema": 1,
+  "meta": {
+    "project": "air-monitor",
+    "hw_rev": "proto-1",
+    "updated": "2026-11-16",
+    "verified_on_hardware": false,
+    "mainboard": "OSPTEK ESP32-P4C5-Module 底板 V1.5（ESP32-P4 v3.x + ESP32-C5）",
+    "display": "YDP500BT004-V1（5 英寸 720×1280，JD9365 + CHSC5432）",
+    "adapter": "TFT050BT231 转接板 V1.0"
+  },
+  "rails": {
+    "P5V": {
+      "net": "VIN_5V",
+      "volts": 5.0,
+      "color": "#D32F2F",
+      "wire": "红"
+    },
+    "P3V3": {
+      "net": "+3V3",
+      "volts": 3.3,
+      "color": "#EF6C00",
+      "wire": "橙"
+    },
+    "GND": {
+      "net": "GND",
+      "volts": 0.0,
+      "color": "#212121",
+      "wire": "黑"
+    }
+  },
+  "gpio": [
+    {
+      "name": "SENSOR_I2C_SDA",
+      "gpio": 1,
+      "fw": true,
+      "scope": "project",
+      "route": "J4-18 → 分线板 P1-5",
+      "note": "开漏；LP_GPIO1/XTAL_32K_P，不启用外部 32k 晶振"
+    },
+    {
+      "name": "SENSOR_I2C_SCL",
+      "gpio": 2,
+      "fw": true,
+      "scope": "project",
+      "route": "J4-19 → 分线板 P1-6",
+      "note": "开漏；MTCK，不使用引脚 JTAG"
+    },
+    {
+      "name": "LCD_RST",
+      "gpio": 5,
+      "fw": true,
+      "scope": "project",
+      "route": "J3-6 → LCD-13",
+      "note": "低有效；主板 R53/C14 + 转接板 R5/C5 上拉 RC。厂家例程未驱动（-1）"
+    },
+    {
+      "name": "LCD_TE",
+      "gpio": 4,
+      "fw": false,
+      "scope": "project",
+      "route": "J3-7 → LCD-12",
+      "note": "撕裂同步输入；DSI 视频模式不需要"
+    },
+    {
+      "name": "LCD_BL_PWM",
+      "gpio": 20,
+      "fw": true,
+      "scope": "project",
+      "route": "SY7200 EN（板内）",
+      "note": "高有效；R1 10k 上拉，上电即亮，固件需尽早拉低"
+    },
+    {
+      "name": "TOUCH_I2C_SDA",
+      "gpio": 7,
+      "fw": true,
+      "scope": "project",
+      "route": "J3-26 → LCD-3",
+      "note": "与板载 ES8311、CSI 电平转换共用"
+    },
+    {
+      "name": "TOUCH_I2C_SCL",
+      "gpio": 8,
+      "fw": true,
+      "scope": "project",
+      "route": "J3-27 → LCD-2",
+      "note": "同上"
+    },
+    {
+      "name": "TOUCH_INT",
+      "gpio": 21,
+      "fw": true,
+      "scope": "project",
+      "route": "J3-25 → LCD-4",
+      "note": "低有效；转接板 R3 10k 上拉"
+    },
+    {
+      "name": "TOUCH_RST",
+      "gpio": 6,
+      "fw": false,
+      "scope": "project",
+      "route": "J3-28 → LCD-5",
+      "note": "核心板内同时连 C5 GPIO2（ESP-Hosted 主机唤醒线）；靠转接板 R4/C1 上电复位，固件不驱动"
+    },
+    {
+      "name": "C5_SDIO_CLK",
+      "gpio": 18,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 GPIO9"
+    },
+    {
+      "name": "C5_SDIO_CMD",
+      "gpio": 19,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 GPIO10"
+    },
+    {
+      "name": "C5_SDIO_D0",
+      "gpio": 14,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 GPIO8"
+    },
+    {
+      "name": "C5_SDIO_D1",
+      "gpio": 15,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 GPIO7"
+    },
+    {
+      "name": "C5_SDIO_D2",
+      "gpio": 16,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 GPIO14"
+    },
+    {
+      "name": "C5_SDIO_D3",
+      "gpio": 17,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 GPIO13"
+    },
+    {
+      "name": "C5_RESET",
+      "gpio": 54,
+      "fw": true,
+      "scope": "project",
+      "route": "核心板内 → C5 CHIP_PU；亦到 J4-8 与下载切换开关",
+      "note": "极性按 ESP-Hosted 配置核对"
+    },
+    {
+      "name": "SD_CLK",
+      "gpio": 43,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽"
+    },
+    {
+      "name": "SD_CMD",
+      "gpio": 44,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽",
+      "note": "板载 10k 上拉"
+    },
+    {
+      "name": "SD_D0",
+      "gpio": 39,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽",
+      "note": "板载 10k 上拉"
+    },
+    {
+      "name": "SD_D1",
+      "gpio": 40,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽",
+      "note": "板载 10k 上拉"
+    },
+    {
+      "name": "SD_D2",
+      "gpio": 41,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽",
+      "note": "板载 10k 上拉"
+    },
+    {
+      "name": "SD_D3",
+      "gpio": 42,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽",
+      "note": "板载 10k 上拉"
+    },
+    {
+      "name": "SD_DET",
+      "gpio": 45,
+      "fw": true,
+      "scope": "project",
+      "route": "TF 卡槽 SWITCH",
+      "note": "板载 10k 上拉；插卡电平到货实测"
+    },
+    {
+      "name": "UART0_TX",
+      "gpio": 37,
+      "fw": true,
+      "scope": "project",
+      "route": "CH343P（开关拨 P4）"
+    },
+    {
+      "name": "UART0_RX",
+      "gpio": 38,
+      "fw": true,
+      "scope": "project",
+      "route": "CH343P（开关拨 P4）"
+    },
+    {
+      "name": "BOOT_KEY",
+      "gpio": 35,
+      "fw": false,
+      "scope": "project",
+      "route": "BOOT 按键",
+      "note": "启动 strapping，运行期可读作按键"
+    },
+    {
+      "name": "I2S_MCLK",
+      "gpio": 13,
+      "fw": false,
+      "scope": "onboard",
+      "route": "ES8311 MCLK"
+    },
+    {
+      "name": "I2S_BCLK",
+      "gpio": 12,
+      "fw": false,
+      "scope": "onboard",
+      "route": "ES8311 SCLK"
+    },
+    {
+      "name": "I2S_WS",
+      "gpio": 10,
+      "fw": false,
+      "scope": "onboard",
+      "route": "ES8311 LRCK"
+    },
+    {
+      "name": "I2S_DIN",
+      "gpio": 11,
+      "fw": false,
+      "scope": "onboard",
+      "route": "ES8311 ASDOUT → P4"
+    },
+    {
+      "name": "I2S_DOUT",
+      "gpio": 9,
+      "fw": false,
+      "scope": "onboard",
+      "route": "P4 → ES8311 DSDIN"
+    },
+    {
+      "name": "PA_EN",
+      "gpio": 53,
+      "fw": false,
+      "scope": "onboard",
+      "route": "NS4150B 使能",
+      "note": "板载 10k 下拉，默认关"
+    },
+    {
+      "name": "CSI_RST",
+      "gpio": 26,
+      "fw": false,
+      "scope": "onboard",
+      "route": "摄像头复位（经二极管，1.8 V 域）"
+    }
+  ],
+  "alternates": {
+    "sensor_i2c": {
+      "sda_gpio": 22,
+      "scl_gpio": 23,
+      "sda_pin": "J4-33",
+      "scl_pin": "J4-34"
+    }
+  },
+  "i2c": {
+    "sensor": {
+      "port": 1,
+      "sda": "SENSOR_I2C_SDA",
+      "scl": "SENSOR_I2C_SCL",
+      "freq_hz": 100000,
+      "internal_pullup": false,
+      "pullup": "模块自带，上拉到 +3V3：SCD41 板 4.7 kΩ（v2.2）、SHT40 板 10 kΩ；分线板 R1/R2 预留不焊",
+      "devices": [
+        {
+          "name": "SPS30",
+          "addr": 105,
+          "rail": "P5V",
+          "vmin": 4.5,
+          "vmax": 5.5,
+          "i_ma": 80,
+          "note": "PM1.0/2.5/4.0/10；SEL 接 GND 进入 I²C"
+        },
+        {
+          "name": "SCD41",
+          "addr": 98,
+          "rail": "P3V3",
+          "vmin": 2.4,
+          "vmax": 3.6,
+          "i_ma": 205,
+          "note": "CO₂；芯片可 5.5 V，但 VIH=0.7·VDD，3.3 V 总线下必须 3.3 V 供电；峰值 205 mA"
+        },
+        {
+          "name": "SHT40",
+          "addr": 68,
+          "rail": "P3V3",
+          "vmin": 1.08,
+          "vmax": 3.6,
+          "i_ma": 1,
+          "note": "温湿度；B 料号为 0x45，以扫描结果为准"
+        },
+        {
+          "name": "SGP41",
+          "addr": 89,
+          "rail": "P3V3",
+          "vmin": 1.7,
+          "vmax": 3.6,
+          "i_ma": 5,
+          "note": "VOC/NOx 原始信号；VIN 丝印不代表可接 5 V"
+        }
+      ]
+    },
+    "board": {
+      "port": 0,
+      "sda": "TOUCH_I2C_SDA",
+      "scl": "TOUCH_I2C_SCL",
+      "freq_hz": 100000,
+      "internal_pullup": false,
+      "pullup": "主板 R49/R52 10 kΩ + 转接板 R1/R2 10 kΩ → 并联约 5 kΩ，上拉到 +3V3",
+      "devices": [
+        {
+          "name": "CHSC5432",
+          "addr": 46,
+          "rail": "P3V3",
+          "note": "电容触摸"
+        },
+        {
+          "name": "ES8311",
+          "addr": 24,
+          "rail": "P3V3",
+          "note": "板载音频编解码器，首版不用，地址已占"
+        }
+      ]
+    }
+  },
+  "display": {
+    "h_res": 720,
+    "v_res": 1280,
+    "color": "RGB565",
+    "dsi": {
+      "lanes": 2,
+      "lane_mbps": 870,
+      "dpi_clk_mhz": 60,
+      "phy_ldo_chan": 3,
+      "phy_ldo_mv": 2500
+    },
+    "timing": {
+      "hbp": 42,
+      "hsync": 8,
+      "hfp": 42,
+      "vbp": 12,
+      "vsync": 4,
+      "vfp": 24
+    },
+    "backlight": {
+      "pwm_hz": 25000,
+      "active_high": true
+    },
+    "mount": {
+      "orientation": "landscape",
+      "rotate_ccw": 90
+    }
+  },
+  "touch": {
+    "x_max": 720,
+    "y_max": 1280,
+    "swap_xy": false,
+    "mirror_x": false,
+    "mirror_y": false
+  },
+  "storage": {
+    "sdmmc": {
+      "slot": 0,
+      "width": 4
+    }
+  },
+  "connectors": {
+    "MB.J4": {
+      "title": "主板 J4 排针 2×17（2.54 mm）",
+      "pins": {
+        "1": "VIN_5V",
+        "2": "VIN_5V",
+        "3": "GND",
+        "4": "GND",
+        "5": "+3V3",
+        "6": "+3V3",
+        "7": "GPIO0",
+        "8": "GPIO54",
+        "9": "C5_IO28",
+        "10": "C5_IO27",
+        "11": "C5_IO26",
+        "12": "C5_IO25",
+        "13": "C5_IO24",
+        "14": "C5_IO23",
+        "15": "C5_IO6",
+        "16": "C5_IO5",
+        "17": "C5_IO4",
+        "18": "GPIO1",
+        "19": "GPIO2",
+        "20": "GPIO3",
+        "21": "GPIO4",
+        "22": "GPIO5",
+        "23": "GPIO6",
+        "24": "GPIO7",
+        "25": "GPIO8",
+        "26": "GPIO9",
+        "27": "GPIO10",
+        "28": "GPIO11",
+        "29": "GPIO12",
+        "30": "GPIO13",
+        "31": "GPIO20",
+        "32": "GPIO21",
+        "33": "GPIO22",
+        "34": "GPIO23"
+      }
+    },
+    "MB.J3": {
+      "title": "主板 J3 MIPI-DSI 座（30P 0.5 mm）",
+      "pins": {
+        "1": "VLED+",
+        "2": "VLED-",
+        "3": "VLED-",
+        "4": "+3V3",
+        "5": "+3V3",
+        "6": "LCD_RST",
+        "7": "LCD_TE",
+        "8": "NC",
+        "9": "GND",
+        "10": "DSI_D0_P",
+        "11": "DSI_D0_N",
+        "12": "GND",
+        "13": "DSI_D1_P",
+        "14": "DSI_D1_N",
+        "15": "GND",
+        "16": "DSI_CLK_P",
+        "17": "DSI_CLK_N",
+        "18": "GND",
+        "19": "NC",
+        "20": "NC",
+        "21": "GND",
+        "22": "NC",
+        "23": "NC",
+        "24": "GND",
+        "25": "TP_INT",
+        "26": "TP_SDA",
+        "27": "TP_SCL",
+        "28": "TP_RST",
+        "29": "+3V3",
+        "30": "+3V3"
+      }
+    },
+    "ADP.J1": {
+      "title": "转接板 J1（30P 0.5 mm，接主板）",
+      "pins": {
+        "1": "VLED+",
+        "2": "VLED-",
+        "3": "VLED-",
+        "4": "+3V3",
+        "5": "+3V3",
+        "6": "LCD_RST",
+        "7": "LCD_TE",
+        "8": "NC",
+        "9": "GND",
+        "10": "DSI_D0_P",
+        "11": "DSI_D0_N",
+        "12": "GND",
+        "13": "DSI_D1_P",
+        "14": "DSI_D1_N",
+        "15": "GND",
+        "16": "DSI_CLK_P",
+        "17": "DSI_CLK_N",
+        "18": "GND",
+        "19": "NC",
+        "20": "NC",
+        "21": "GND",
+        "22": "NC",
+        "23": "NC",
+        "24": "GND",
+        "25": "TP_INT",
+        "26": "TP_SDA",
+        "27": "TP_SCL",
+        "28": "TP_RST",
+        "29": "+3V3",
+        "30": "+3V3"
+      }
+    },
+    "ADP.LCD1": {
+      "title": "转接板 LCD1（30P 0.5 mm，接屏幕尾排）",
+      "pins": {
+        "1": "GND",
+        "2": "TP_SCL",
+        "3": "TP_SDA",
+        "4": "TP_INT",
+        "5": "TP_RST",
+        "6": "+3V3",
+        "7": "GND",
+        "8": "VLED+",
+        "9": "VLED+",
+        "10": "VLED-",
+        "11": "VLED-",
+        "12": "LCD_TE",
+        "13": "LCD_RST",
+        "14": "NC",
+        "15": "GND",
+        "16": "+3V3",
+        "17": "+3V3",
+        "18": "GND",
+        "19": "GND",
+        "20": "D2_TERM",
+        "21": "D2_TERM",
+        "22": "GND",
+        "23": "DSI_D1_N",
+        "24": "DSI_D1_P",
+        "25": "GND",
+        "26": "DSI_D0_N",
+        "27": "DSI_D0_P",
+        "28": "GND",
+        "29": "DSI_CLK_N",
+        "30": "DSI_CLK_P"
+      }
+    },
+    "LCD.FPC": {
+      "title": "屏幕尾排 YDP500BT004-V1（规格书第 5 页）",
+      "pins": {
+        "1": "TP-GND",
+        "2": "CTP_SCL",
+        "3": "CTP_SDA",
+        "4": "CTP_INT",
+        "5": "CTP_RST",
+        "6": "CTP_VDD",
+        "7": "GND",
+        "8": "LEDA",
+        "9": "LEDA",
+        "10": "LEDK",
+        "11": "LEDK",
+        "12": "TE",
+        "13": "RESET",
+        "14": "ID",
+        "15": "GND",
+        "16": "VCC18",
+        "17": "VCC28",
+        "18": "GND",
+        "19": "GND",
+        "20": "D2N",
+        "21": "D2P",
+        "22": "GND",
+        "23": "D1N",
+        "24": "D1P",
+        "25": "GND",
+        "26": "D0N",
+        "27": "D0P",
+        "28": "GND",
+        "29": "CLKN",
+        "30": "CLKP"
+      }
+    },
+    "BRK.P1": {
+      "title": "分线板 P1（主板侧 1×6）",
+      "pins": {
+        "1": "P5V",
+        "2": "GND",
+        "3": "GND",
+        "4": "P3V3",
+        "5": "SDA",
+        "6": "SCL"
+      }
+    },
+    "BRK.P2": {
+      "title": "分线板 P2（SPS30 1×5）",
+      "pins": {
+        "1": "P5V",
+        "2": "SDA",
+        "3": "SCL",
+        "4": "GND",
+        "5": "GND"
+      }
+    },
+    "BRK.P3": {
+      "title": "分线板 P3（SCD41 1×4）",
+      "pins": {
+        "1": "SDA",
+        "2": "SCL",
+        "3": "GND",
+        "4": "P3V3"
+      }
+    },
+    "BRK.P4": {
+      "title": "分线板 P4（SHT40 1×4）",
+      "pins": {
+        "1": "SDA",
+        "2": "SCL",
+        "3": "GND",
+        "4": "P3V3"
+      }
+    },
+    "BRK.P5": {
+      "title": "分线板 P5（SGP41 1×4）",
+      "pins": {
+        "1": "P3V3",
+        "2": "GND",
+        "3": "SCL",
+        "4": "SDA"
+      }
+    },
+    "SPS30.CN": {
+      "title": "SPS30（ZHR-5，1.5 mm）",
+      "pins": {
+        "1": "VDD",
+        "2": "SDA",
+        "3": "SCL",
+        "4": "SEL",
+        "5": "GND"
+      }
+    },
+    "SCD41.JP": {
+      "title": "SCD41 红板 4 孔排针（背面丝印）",
+      "pins": {
+        "1": "SDA",
+        "2": "SCL",
+        "3": "GND",
+        "4": "VCC"
+      }
+    },
+    "SHT40.JP": {
+      "title": "SHT40 红板 4 孔排针（背面丝印）",
+      "pins": {
+        "1": "SDA",
+        "2": "SCL",
+        "3": "GND",
+        "4": "VCC"
+      }
+    },
+    "SGP41.H": {
+      "title": "SGP41 紫板 4 孔排针（正面丝印）",
+      "pins": {
+        "1": "VIN",
+        "2": "GND",
+        "3": "SCL",
+        "4": "SDA"
+      }
+    }
+  },
+  "wires": [
+    {
+      "id": "A1",
+      "from": "MB.J4.2",
+      "to": "BRK.P1.1",
+      "net": "P5V",
+      "kind": "dupont"
+    },
+    {
+      "id": "A2",
+      "from": "MB.J4.4",
+      "to": "BRK.P1.2",
+      "net": "GND",
+      "kind": "dupont"
+    },
+    {
+      "id": "A3",
+      "from": "MB.J4.3",
+      "to": "BRK.P1.3",
+      "net": "GND",
+      "kind": "dupont"
+    },
+    {
+      "id": "A4",
+      "from": "MB.J4.6",
+      "to": "BRK.P1.4",
+      "net": "P3V3",
+      "kind": "dupont"
+    },
+    {
+      "id": "A5",
+      "from": "MB.J4.18",
+      "to": "BRK.P1.5",
+      "net": "SDA",
+      "kind": "dupont"
+    },
+    {
+      "id": "A6",
+      "from": "MB.J4.19",
+      "to": "BRK.P1.6",
+      "net": "SCL",
+      "kind": "dupont"
+    },
+    {
+      "id": "B1",
+      "from": "BRK.P2.1",
+      "to": "SPS30.CN.1",
+      "net": "P5V",
+      "kind": "zhr5"
+    },
+    {
+      "id": "B2",
+      "from": "BRK.P2.2",
+      "to": "SPS30.CN.2",
+      "net": "SDA",
+      "kind": "zhr5"
+    },
+    {
+      "id": "B3",
+      "from": "BRK.P2.3",
+      "to": "SPS30.CN.3",
+      "net": "SCL",
+      "kind": "zhr5"
+    },
+    {
+      "id": "B4",
+      "from": "BRK.P2.4",
+      "to": "SPS30.CN.4",
+      "net": "GND",
+      "kind": "zhr5",
+      "note": "SEL 接地 = I²C 模式，必须在上电前接好"
+    },
+    {
+      "id": "B5",
+      "from": "BRK.P2.5",
+      "to": "SPS30.CN.5",
+      "net": "GND",
+      "kind": "zhr5"
+    },
+    {
+      "id": "C1",
+      "from": "BRK.P3.1",
+      "to": "SCD41.JP.1",
+      "net": "SDA",
+      "kind": "dupont"
+    },
+    {
+      "id": "C2",
+      "from": "BRK.P3.2",
+      "to": "SCD41.JP.2",
+      "net": "SCL",
+      "kind": "dupont"
+    },
+    {
+      "id": "C3",
+      "from": "BRK.P3.3",
+      "to": "SCD41.JP.3",
+      "net": "GND",
+      "kind": "dupont"
+    },
+    {
+      "id": "C4",
+      "from": "BRK.P3.4",
+      "to": "SCD41.JP.4",
+      "net": "P3V3",
+      "kind": "dupont"
+    },
+    {
+      "id": "D1",
+      "from": "BRK.P4.1",
+      "to": "SHT40.JP.1",
+      "net": "SDA",
+      "kind": "dupont"
+    },
+    {
+      "id": "D2",
+      "from": "BRK.P4.2",
+      "to": "SHT40.JP.2",
+      "net": "SCL",
+      "kind": "dupont"
+    },
+    {
+      "id": "D3",
+      "from": "BRK.P4.3",
+      "to": "SHT40.JP.3",
+      "net": "GND",
+      "kind": "dupont"
+    },
+    {
+      "id": "D4",
+      "from": "BRK.P4.4",
+      "to": "SHT40.JP.4",
+      "net": "P3V3",
+      "kind": "dupont"
+    },
+    {
+      "id": "E1",
+      "from": "BRK.P5.1",
+      "to": "SGP41.H.1",
+      "net": "P3V3",
+      "kind": "dupont"
+    },
+    {
+      "id": "E2",
+      "from": "BRK.P5.2",
+      "to": "SGP41.H.2",
+      "net": "GND",
+      "kind": "dupont"
+    },
+    {
+      "id": "E3",
+      "from": "BRK.P5.3",
+      "to": "SGP41.H.3",
+      "net": "SCL",
+      "kind": "dupont"
+    },
+    {
+      "id": "E4",
+      "from": "BRK.P5.4",
+      "to": "SGP41.H.4",
+      "net": "SDA",
+      "kind": "dupont"
+    }
+  ],
+  "fpc": [
+    {
+      "id": "F1",
+      "a": "MB.J3",
+      "b": "ADP.J1",
+      "pins": 30,
+      "pitch_mm": 0.5,
+      "note": "厂家配套 FPC；同向/反向与接触面向厂家确认"
+    },
+    {
+      "id": "F2",
+      "a": "ADP.LCD1",
+      "b": "LCD.FPC",
+      "pins": 30,
+      "pitch_mm": 0.5,
+      "note": "屏幕自带尾排直接插入 LCD1"
+    }
+  ],
+  "display_chain": [
+    {
+      "lcd_pin": 1,
+      "lcd_name": "TP-GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 2,
+      "lcd_name": "CTP_SCL",
+      "net": "TP_SCL",
+      "j_pins": [
+        27
+      ],
+      "source": "GPIO8"
+    },
+    {
+      "lcd_pin": 3,
+      "lcd_name": "CTP_SDA",
+      "net": "TP_SDA",
+      "j_pins": [
+        26
+      ],
+      "source": "GPIO7"
+    },
+    {
+      "lcd_pin": 4,
+      "lcd_name": "CTP_INT",
+      "net": "TP_INT",
+      "j_pins": [
+        25
+      ],
+      "source": "GPIO21"
+    },
+    {
+      "lcd_pin": 5,
+      "lcd_name": "CTP_RST",
+      "net": "TP_RST",
+      "j_pins": [
+        28
+      ],
+      "source": "GPIO6"
+    },
+    {
+      "lcd_pin": 6,
+      "lcd_name": "CTP_VDD",
+      "net": "+3V3",
+      "j_pins": [
+        4,
+        5,
+        29,
+        30
+      ],
+      "source": "主板 +3V3"
+    },
+    {
+      "lcd_pin": 7,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 8,
+      "lcd_name": "LEDA",
+      "net": "VLED+",
+      "j_pins": [
+        1
+      ],
+      "source": "SY7200 升压恒流输出（约 18 V）"
+    },
+    {
+      "lcd_pin": 9,
+      "lcd_name": "LEDA",
+      "net": "VLED+",
+      "j_pins": [
+        1
+      ],
+      "source": "SY7200 升压恒流输出（约 18 V）"
+    },
+    {
+      "lcd_pin": 10,
+      "lcd_name": "LEDK",
+      "net": "VLED-",
+      "j_pins": [
+        2,
+        3
+      ],
+      "source": "SY7200 恒流回路（40 mA，不可接地）"
+    },
+    {
+      "lcd_pin": 11,
+      "lcd_name": "LEDK",
+      "net": "VLED-",
+      "j_pins": [
+        2,
+        3
+      ],
+      "source": "SY7200 恒流回路（40 mA，不可接地）"
+    },
+    {
+      "lcd_pin": 12,
+      "lcd_name": "TE",
+      "net": "LCD_TE",
+      "j_pins": [
+        7
+      ],
+      "source": "GPIO4"
+    },
+    {
+      "lcd_pin": 13,
+      "lcd_name": "RESET",
+      "net": "LCD_RST",
+      "j_pins": [
+        6
+      ],
+      "source": "GPIO5"
+    },
+    {
+      "lcd_pin": 14,
+      "lcd_name": "ID",
+      "net": "NC",
+      "j_pins": [],
+      "source": "悬空"
+    },
+    {
+      "lcd_pin": 15,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 16,
+      "lcd_name": "VCC18",
+      "net": "+3V3",
+      "j_pins": [
+        4,
+        5,
+        29,
+        30
+      ],
+      "source": "主板 +3V3"
+    },
+    {
+      "lcd_pin": 17,
+      "lcd_name": "VCC28",
+      "net": "+3V3",
+      "j_pins": [
+        4,
+        5,
+        29,
+        30
+      ],
+      "source": "主板 +3V3"
+    },
+    {
+      "lcd_pin": 18,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 19,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 20,
+      "lcd_name": "D2N",
+      "net": "D2_TERM",
+      "j_pins": [],
+      "source": "转接板 10 kΩ 下拉到 GND"
+    },
+    {
+      "lcd_pin": 21,
+      "lcd_name": "D2P",
+      "net": "D2_TERM",
+      "j_pins": [],
+      "source": "转接板 10 kΩ 下拉到 GND"
+    },
+    {
+      "lcd_pin": 22,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 23,
+      "lcd_name": "D1N",
+      "net": "DSI_D1_N",
+      "j_pins": [
+        14
+      ],
+      "source": "P4 MIPI-DSI PHY 专用脚"
+    },
+    {
+      "lcd_pin": 24,
+      "lcd_name": "D1P",
+      "net": "DSI_D1_P",
+      "j_pins": [
+        13
+      ],
+      "source": "P4 MIPI-DSI PHY 专用脚"
+    },
+    {
+      "lcd_pin": 25,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 26,
+      "lcd_name": "D0N",
+      "net": "DSI_D0_N",
+      "j_pins": [
+        11
+      ],
+      "source": "P4 MIPI-DSI PHY 专用脚"
+    },
+    {
+      "lcd_pin": 27,
+      "lcd_name": "D0P",
+      "net": "DSI_D0_P",
+      "j_pins": [
+        10
+      ],
+      "source": "P4 MIPI-DSI PHY 专用脚"
+    },
+    {
+      "lcd_pin": 28,
+      "lcd_name": "GND",
+      "net": "GND",
+      "j_pins": [
+        9,
+        12,
+        15,
+        18,
+        21,
+        24
+      ],
+      "source": "GND"
+    },
+    {
+      "lcd_pin": 29,
+      "lcd_name": "CLKN",
+      "net": "DSI_CLK_N",
+      "j_pins": [
+        17
+      ],
+      "source": "P4 MIPI-DSI PHY 专用脚"
+    },
+    {
+      "lcd_pin": 30,
+      "lcd_name": "CLKP",
+      "net": "DSI_CLK_P",
+      "j_pins": [
+        16
+      ],
+      "source": "P4 MIPI-DSI PHY 专用脚"
+    }
+  ]
+}

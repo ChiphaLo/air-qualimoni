@@ -1,0 +1,10 @@
+build/
+build*/
+managed_components/
+sdkconfig
+sdkconfig.old*
+sim/build/
+sim/lvgl/
+tests/build/
+tools/.fonttool/
+__pycache__/

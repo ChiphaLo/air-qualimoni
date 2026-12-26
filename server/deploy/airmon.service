@@ -1,0 +1,27 @@
+# systemd 服务。部署步骤见 README「部署到云服务器」
+[Unit]
+Description=Air monitor data server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=airmon
+Group=airmon
+WorkingDirectory=/var/lib/airmon
+# 监听地址、端口、令牌等放在这个文件里（AIRMON_HOST、AIRMON_PORT、AIRMON_TOKENS，可选 AIRMON_VIEW_PASSWORD、AIRMON_KEEP_DAYS）
+EnvironmentFile=/etc/airmon/airmon.env
+ExecStart=/usr/bin/python3 /opt/airmon/airmon_server.py --db /var/lib/airmon/airmon.db --trust-proxy
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/airmon
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

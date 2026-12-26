@@ -1,0 +1,5 @@
+# 用 Caddy 做 HTTPS（自动申请证书）。设备里服务器地址填 https://<域名>/api/v1/ingest
+air.example.com {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+}

@@ -1,0 +1,6 @@
+dependencies:
+  idf: ">=5.5"
+  # ESP32-P4 自身没有射频：Wi-Fi 由板上的 ESP32-C5 通过 SDIO 提供（ESP-Hosted）。
+  # 主机端版本与厂家预烧在 C5 里的从机固件（v2.12.9）保持一致。
+  espressif/esp_hosted: "2.12.9"
+  espressif/esp_wifi_remote: ">=1.0.0"

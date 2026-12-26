@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>固件升级</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f5;--card:#fff;--line:#d5dce5;--text:#111827;--muted:#5e6a7d;--accent:#0a84e0;--bad:#dc2626;--good:#059669}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f14;--card:#151b23;--line:#2a3441;--text:#e6edf3;--muted:#8b98a8;--accent:#38a3f5;--bad:#f87171;--good:#34d399}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+form{width:100%;max-width:420px;background:var(--card);border-radius:20px;padding:28px;display:grid;gap:18px}
+header{display:flex;justify-content:space-between;align-items:baseline}
+h1{margin:0;font-size:22px}
+#ver{color:var(--muted)}
+input[type=text]{width:100%;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);font:600 24px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.3em;text-align:center}
+input[type=text]::placeholder{font:400 16px/1.8 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:0;color:var(--muted)}
+#pick{display:block;padding:18px;border:1px dashed var(--line);border-radius:12px;text-align:center;cursor:pointer;overflow-wrap:anywhere}
+#pick.over{border-color:var(--accent)}
+#file{position:absolute;opacity:0;width:1px;height:1px}
+#file:focus-visible+#pick{outline:2px solid var(--accent)}
+button{padding:14px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+progress{width:100%;height:8px;accent-color:var(--accent)}
+#msg{margin:0;min-height:1.5em;text-align:center}
+.bad{color:var(--bad)}.good{color:var(--good)}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<form id="f">
+<header><h1>固件升级</h1><span id="ver"></span></header>
+<input id="code" type="text" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="屏幕上的六位验证码" aria-label="验证码">
+<input id="file" type="file" accept=".bin"><label id="pick" for="file">选择固件文件</label>
+<button id="go" disabled>升级</button>
+<progress id="bar" max="100" value="0" hidden></progress>
+<p id="msg" role="status"></p>
+</form>
+<script>
+const $=id=>document.getElementById(id);
+let fw=null,busy=false,cur='';
+const say=(t,c='')=>{$('msg').textContent=t;$('msg').className=c};
+const sync=()=>{$('go').disabled=busy||!fw||!/^\d{6}$/.test($('code').value)};
+const show=v=>{$('ver').textContent=v};
+fetch('/info').then(r=>r.json()).then(i=>{cur=i.version;show(cur)}).catch(()=>{});
+async function pick(file){
+  fw=null;say('');
+  if(file){
+    const b=new Uint8Array(await file.slice(0,288).arrayBuffer());
+    const str=o=>new TextDecoder().decode(b.slice(o,o+32)).split('\0')[0];
+    $('pick').textContent=file.name;
+    if(b.length===288&&b[0]===0xE9&&str(80)==='air_monitor'){fw=file;show(cur+' → '+str(48))}
+    else{show(cur);say('不是本设备的固件','bad')}
+  }
+  sync();
+}
+$('code').oninput=sync;
+$('file').onchange=e=>pick(e.target.files[0]);
+$('pick').ondragover=e=>{e.preventDefault();$('pick').classList.add('over')};
+$('pick').ondragleave=()=>$('pick').classList.remove('over');
+$('pick').ondrop=e=>{e.preventDefault();$('pick').classList.remove('over');if(!busy)pick(e.dataTransfer.files[0])};
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  if($('go').disabled)return;
+  busy=true;sync();say('');
+  const code=$('code').value;
+  try{
+    const r=await fetch('/code',{method:'POST',headers:{'X-Code':code}});
+    if(!r.ok)throw new Error(await r.text());
+    $('bar').hidden=false;
+    await new Promise((ok,no)=>{
+      const x=new XMLHttpRequest();
+      x.open('POST','/update');
+      x.setRequestHeader('X-Code',code);
+      x.upload.onprogress=p=>{$('bar').value=p.loaded*100/p.total;say(p.loaded<p.total?Math.floor(p.loaded*100/p.total)+'%':'正在校验')};
+      x.onload=()=>x.status===200?ok():no(new Error(x.responseText));
+      x.onerror=()=>no(new Error('连接中断'));
+      x.send(fw);
+    });
+    say('升级完成，设备正在重启','good');
+  }catch(err){
+    $('bar').hidden=true;busy=false;sync();
+    say(err instanceof TypeError?'连不上设备':err.message,'bad');
+  }
+};
+</script>
+</body>
+</html>

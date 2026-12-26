@@ -1,0 +1,104 @@
+menu "Air Monitor"
+
+    config AM_NTP_SERVER
+        string "NTP server"
+        default "ntp.aliyun.com"
+
+    config AM_SD_IO_LDO_CHAN
+        int "On-chip LDO channel for the microSD IO rail (-1 = not used)"
+        range -1 4
+        default -1
+        help
+            Set this to the LDO channel number if the board powers the card's IO
+            rail from one of the ESP32-P4 on-chip LDOs (channel 4 on Espressif's
+            Function EV Board). Leave at -1 when the rail is fed by a fixed 3.3 V
+            supply.
+
+    config AM_DEFAULT_WIFI_SSID
+        string "Default Wi-Fi SSID"
+        default ""
+        help
+            Used only until the first time settings are saved from the touch
+            screen. Leave empty to configure Wi-Fi on the device.
+
+    config AM_DEFAULT_WIFI_PASSWORD
+        string "Default Wi-Fi password"
+        default ""
+
+    config AM_DEFAULT_SERVER_URL
+        string "Default upload URL"
+        default ""
+        help
+            Full ingest URL, e.g. https://example.com/api/v1/ingest
+
+    config AM_DEFAULT_TOKEN
+        string "Default upload token"
+        default ""
+
+    config AM_UPDATE_REPO
+        string "GitHub repository for online updates (owner/name)"
+        default "ChiphaLo/air-qualimoni"
+        help
+            The device compares its version with the tag of the latest release
+            (vX.Y.Z) and installs that release's firmware.bin asset. The
+            repository must be public.
+
+    config AM_PROVISION_ID
+        string "Provisioning ID (force the defaults above once)"
+        default ""
+        help
+            When non-empty and different from the ID stored on the device, the
+            non-empty Wi-Fi / upload defaults above overwrite the saved settings
+            once at boot, and the ID is stored. Change the ID to provision again.
+            Leave empty for normal builds.
+
+    menu "Display"
+
+        config AM_LCD_FB_NUM
+            int "Panel frame buffers"
+            range 2 3
+            default 3
+            help
+                Frame buffers allocated by the MIPI-DSI driver (720x1280 RGB565,
+                1.8 MB each, in PSRAM). The landscape UI is rotated into them by
+                the PPA and a buffer is only shown at the next vertical blank, so
+                there is no tearing either way. With 3 the UI never waits for the
+                blank; with 2 every frame is locked to the 58.8 Hz refresh.
+
+        config AM_LCD_DRAW_LINES
+            int "LVGL draw buffer height (lines of the 1280-pixel-wide UI)"
+            range 16 720
+            default 80
+            help
+                Two buffers of this height are allocated in PSRAM. While the CPU
+                renders one, the PPA rotates the other into the frame buffer.
+
+        config AM_UI_BENCH
+            bool "Run the UI animation benchmark at boot"
+            default n
+            help
+                Right after boot the UI switches pages, opens and closes a sheet
+                and flips the theme (about 10 s), then logs frames, frame time,
+                redrawn pixels and snapshot time for each transition (tag "ui").
+
+        config AM_UI_COMPOSITOR
+            bool "Composite full-screen transitions with the PPA"
+            default y
+            help
+                Page slides, swipes between pages and sheets are drawn by copying
+                pre-rotated page images straight into the frame buffer with the
+                PPA, instead of rendering and rotating the whole screen in every
+                frame. About 14 MB of PSRAM is used for the page images. Turn off
+                only to compare against the old path.
+
+        config AM_UI_PERF_LOG
+            bool "Log every transition's frame rate"
+            default y
+            help
+                After each page slide, swipe, sheet or theme transition, log one
+                line with frames, frame rate, average and longest frame time and
+                preparation time (tag "ui").
+
+    endmenu
+
+endmenu
