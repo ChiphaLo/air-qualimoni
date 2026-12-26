@@ -43,7 +43,7 @@
 | firmware/tests/ | am_core 主机单元测试（带四颗传感器的假 I²C 总线） |
 | firmware/tools/gen_fonts.py | 生成界面字体 |
 | firmware/tools/flash.ps1、release.ps1 | USB 烧录、打包发布（服务器的发布脚本在 server/tools/release.ps1） |
-| server/ | 数据服务器（Python 标准库 + SQLite）与查看网页：曲线、多项汇总、热力图、相关性、每日与超标时段，见 server/README.md |
+| server/ | 数据服务器（Python 标准库 + SQLite）与查看网页：曲线与前期对比、多项汇总、走势、日内规律、分布、相关性、超标 / 反常 / 换气时段，见 server/README.md |
 | server/deploy/ | 服务器安装脚本、systemd 服务、Caddy 配置 |
 
 ## 改线
