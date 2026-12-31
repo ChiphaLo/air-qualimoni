@@ -29,7 +29,6 @@
   const MAX_SPAN = 400 * 86400; // 服务器一次最多给这么长
   const ONLINE_S = 180;   // 设备每 20 s 出一条记录并上传一次；3 分钟没消息就算离线
   const REFRESH_MS = 60000;
-  const RING_LEN = 395.8; // 270° 圆弧的长度（r = 84）
 
   // ── 分级 ──
   function levelOf(m, v) {
@@ -173,6 +172,38 @@
     $('dot').classList.toggle('on', age <= ONLINE_S);
   }
 
+  // 综合分级看的五项，由外到内各画一圈，名字写在圆弧下方的缺口里
+  // 270° 的圆弧画 k 成（0 到 1），后面留一整圈空白
+  const ringDash = (r, k) => (r * Math.PI * 1.5 * Math.max(0.001, k)).toFixed(1) + ' ' + (r * Math.PI * 2).toFixed(1);
+  function buildRings() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const add = (parent, tag, attrs) => {
+      const e = document.createElementNS(NS, tag);
+      for (const k in attrs) e.setAttribute(k, attrs[k]);
+      return parent.appendChild(e);
+    };
+    const svg = $('rings');
+    const turned = add(svg, 'g', { transform: 'rotate(135 100 96)' });
+    OVERALL.forEach((k, i) => {
+      const r = 89 - i * 12, at = r * Math.SQRT1_2;
+      const c = { cx: 100, cy: 96, r };
+      add(turned, 'circle', Object.assign({ class: 'track' }, c)).style.strokeDasharray = ringDash(r, 1);
+      add(turned, 'circle', Object.assign({ class: 'arc', 'data-key': k }, c));
+      add(svg, 'text', { x: (100 - at + 8).toFixed(1), y: (96 + at + 3.4).toFixed(1), 'data-key': k }).textContent = BY_KEY[k].name;
+    });
+  }
+  function renderRings(rec, worst) {
+    const said = [];
+    for (const a of $('rings').querySelectorAll('.arc')) {
+      const m = BY_KEY[a.dataset.key], v = rec && rec[m.key], l = levelOf(m, v);
+      a.classList.toggle('on', l > 0);
+      a.style.stroke = lvColor(l);
+      a.style.strokeDasharray = ringDash(Number(a.getAttribute('r')), l ? scoreOf(m, v) / 100 : 0);
+      if (l) said.push(m.name + ' ' + LEVELS[l].text);
+    }
+    for (const t of $('rings').querySelectorAll('text')) t.classList.toggle('worst-ring', t.dataset.key === worst);
+    $('rings').setAttribute('aria-label', said.join('，') || '没有数据');
+  }
   function buildTiles() {
     const box = $('tiles');
     for (const m of METRICS) {
@@ -218,13 +249,11 @@
       pressed(b, 'sel', m.key === st.metric);
     }
     const o = fresh ? overall(rec) : { lvl: 0, worst: null, score: -1 };
-    const color = 'var(' + LEVELS[o.lvl].color + ')';
     $('lvl').textContent = LEVELS[o.lvl].text;
-    $('lvl').style.color = color;
-    $('worst').textContent = o.worst ? BY_KEY[o.worst].name : (rec ? '离线' : '');
-    const arc = $('arc');
-    arc.style.stroke = color;
-    arc.style.strokeDashoffset = String(RING_LEN * (1 - Math.max(0, o.score) / 100));
+    $('lvl').classList.toggle('two', LEVELS[o.lvl].text.length > 1);
+    $('lvl').style.color = lvColor(o.lvl);
+    $('worst').textContent = o.worst ? '最弱的是 ' + BY_KEY[o.worst].name : (rec ? '离线' : '');
+    renderRings(fresh ? rec : null, o.worst);
   }
 
   // ── 曲线 ──
@@ -936,7 +965,7 @@
         cellEl.setAttribute('aria-label', BY_KEY[a].name + ' 与 ' + BY_KEY[b].name + ' ' + (r == null ? '无' : r.toFixed(2)));
         if (r != null) {
           const p = Math.round(Math.abs(r) * 88);
-          cellEl.style.background = 'color-mix(in srgb, var(' + (r >= 0 ? '--accent' : '--poor') + ') ' + p + '%, var(--card2))';
+          cellEl.style.background = 'color-mix(in srgb, var(' + (r >= 0 ? '--accent' : '--accent2') + ') ' + p + '%, var(--card2))';
           cellEl.classList.toggle('strong', Math.abs(r) >= 0.6);
         }
         cellEl.addEventListener('click', () => { st.pair = [i, j]; renderPair(); });
@@ -1385,6 +1414,7 @@
 
   function init() {
     readHash();
+    buildRings();
     buildTiles();
     buildRanges();
     renderTitle();
