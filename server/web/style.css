@@ -1,17 +1,17 @@
-/* 配色与设备界面一致 */
+/* 深色取自设备截图旁的墨绿底，浅色是它的对应；分级的四种颜色与设备界面一致 */
 :root {
-  --bg: #EEF1F5; --card: #FFFFFF; --card2: #E3E8EF; --line: #D5DCE5;
-  --text: #111827; --muted: #5E6A7D; --dim: #A3ADBC; --accent: #0A84E0; --on-fill: #FFFFFF;
+  --bg: #ECF1F2; --card: #FFFFFF; --card2: #DFE7E9; --line: #D3DDE0;
+  --text: #0F1A1E; --muted: #51626B; --dim: #A1AFB5; --accent: #0077C8; --on-fill: #FFFFFF;
   --good: #059669; --fair: #D98A04; --poor: #EA580C; --bad: #DC2626;
   /* 同一等级用在小字上时要更深，才看得清 */
-  --good-t: #047857; --fair-t: #9A5B00; --poor-t: #C2410C; --bad-t: #B91C1C;
-  --accent2: #D6409F;
-  --radius: 18px;
+  --good-t: #04724F; --fair-t: #9A5B00; --poor-t: #C2410C; --bad-t: #B91C1C;
+  --accent2: #C2358D;
+  --radius: 22px;
   color-scheme: light;
 }
 :root[data-theme="dark"] {
-  --bg: #0D1117; --card: #161C26; --card2: #212A38; --line: #263041;
-  --text: #EEF2F7; --muted: #8793A8; --dim: #4A5568; --accent: #4CC2FF; --on-fill: #0D1117;
+  --bg: #08110F; --card: #111C20; --card2: #1D2B31; --line: #22323A;
+  --text: #EEF4F6; --muted: #9FB0B8; --dim: #4B5F68; --accent: #4CC2FF; --on-fill: #08110F;
   --good: #34D399; --fair: #FBBF24; --poor: #FB923C; --bad: #F87171;
   --good-t: #34D399; --fair-t: #FBBF24; --poor-t: #FB923C; --bad-t: #F87171;
   --accent2: #E879C6;
@@ -77,14 +77,19 @@ main { max-width: 1200px; margin: 0 auto; padding: 12px 24px 40px; display: grid
 
 /* 当前值 */
 .now { display: grid; grid-template-columns: 300px 1fr; gap: 20px; }
-.hero { position: relative; display: grid; place-items: center; padding: 24px; min-height: 300px; }
-.ring { width: 230px; height: 230px; transform: rotate(135deg); }
-.ring circle { fill: none; stroke-width: 14; stroke-linecap: round; stroke-dasharray: 395.8 527.8; }
-.ring .track { stroke: var(--line); }
-.ring .arc { stroke: var(--dim); stroke-dashoffset: 395.8; transition: stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1), stroke .6s; }
-.hero-text { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
-.lvl { font-size: 64px; font-weight: 700; line-height: 1.1; color: var(--dim); transition: color .6s; }
-.worst { color: var(--muted); font-size: 16px; min-height: 24px; }
+.hero { position: relative; display: grid; place-items: center; padding: 18px; min-height: 300px; }
+/* 五项各占一圈，最外圈是 PM2.5。圈长是得分，满圈最好；缺口朝下，写各圈的名字 */
+.rings { position: relative; width: 264px; }
+.rings svg { width: 100%; height: auto; }
+.rings circle { fill: none; stroke-width: 8.5; stroke-linecap: round; }
+.rings .track { stroke: var(--card2); }
+.rings .arc { stroke: var(--dim); opacity: 0; transition: stroke-dasharray .9s cubic-bezier(.2,.8,.2,1), stroke .6s, opacity .3s; }
+.rings .arc.on { opacity: 1; }
+.rings text { fill: var(--muted); font-size: 7.6px; }
+.rings text.worst-ring { fill: var(--text); font-weight: 700; }
+.lvl { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font-size: 50px; font-weight: 700; line-height: 1; color: var(--dim); transition: color .6s; }
+.lvl.two { font-size: 36px; }
+.worst { position: absolute; left: 0; right: 0; bottom: 0; text-align: center; color: var(--muted); font-size: 14px; min-height: 21px; }
 
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .tile {
@@ -280,7 +285,6 @@ table { border-collapse: collapse; width: 100%; }
 @media (max-width: 900px) {
   .now { grid-template-columns: 1fr; }
   .hero { min-height: 0; padding: 16px; }
-  .ring { width: 190px; height: 190px; }
   .duo { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
